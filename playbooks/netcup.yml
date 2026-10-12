@@ -1,0 +1,160 @@
+---
+- name: Deploy the Netcup VLESS REALITY XHTTP endpoint
+  hosts: netcup
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Require manually bootstrapped Debian 13
+      ansible.builtin.assert:
+        that:
+          - ansible_user == 'bedrin'
+          - ansible_facts['distribution'] == 'Debian'
+          - ansible_facts['distribution_major_version'] == '13'
+        fail_msg: Bootstrap bedrin manually on Debian 13 before deploying.
+
+    - name: Require an explicitly selected REALITY target and SNI
+      ansible.builtin.assert:
+        that:
+          - xray_reality_target | length > 0
+          - xray_reality_server_name | length > 0
+        fail_msg: Choose and verify a public TLS 1.3/H2 REALITY target and SNI.
+
+    - name: Require supplied credentials rather than generating them
+      ansible.builtin.assert:
+        that:
+          - xray_reality_private_key | default('') | length == 43
+          - xray_reality_short_id | default('') is match('^[0-9a-f]{16}$')
+          - xray_clients | default([]) | length >= 2
+          - >-
+            xray_clients | map(attribute='id') | unique | length
+            == xray_clients | length
+        fail_msg: Supply a REALITY key, short ID, and distinct device UUIDs.
+      no_log: true
+
+  tasks:
+    - name: Install base packages and pinned Debian Docker Compose V2
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - python3-apt
+          - "docker.io={{ docker_version }}"
+          - "docker-cli={{ docker_version }}"
+          - "docker-compose={{ docker_compose_version }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        install_recommends: false
+
+    - name: Verify REALITY target TLS 1.3 and HTTP 2 before starting Xray
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --show-error
+          - --head
+          - --output
+          - /dev/null
+          - --write-out
+          - '%{http_version}'
+          - --http2
+          - --tlsv1.3
+          - --tls-max
+          - '1.3'
+          - --connect-timeout
+          - '10'
+          - --max-time
+          - '20'
+          - --connect-to
+          - "{{ xray_reality_server_name }}:443:{{ xray_reality_target }}"
+          - "https://{{ xray_reality_server_name }}/"
+      register: reality_target_check
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Require the target to negotiate HTTP 2
+      ansible.builtin.assert:
+        that: reality_target_check.stdout == '2'
+        fail_msg: The selected REALITY target did not negotiate HTTP 2.
+      when: not ansible_check_mode
+
+    - name: Enable the Docker service
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Check whether the pinned Xray image is already present
+      ansible.builtin.command:
+        argv: [docker, image, inspect, "{{ xray_image }}"]
+      register: xray_image_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Pull the pinned Xray image if missing
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ xray_image }}"]
+      when: xray_image_status.rc != 0
+      changed_when: true
+
+    - name: Protect the deployment directory
+      ansible.builtin.file:
+        path: /opt/bedrin-vpn
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Validate and install Xray configuration
+      ansible.builtin.template:
+        src: xray.json.j2
+        dest: /opt/bedrin-vpn/xray.json
+        owner: root
+        group: root
+        mode: '0600'
+        validate: >-
+          docker run --rm --network none --user 0:0
+          --mount type=bind,src=%s,dst=/etc/xray/config.json,readonly
+          {{ xray_image }} run -test -config /etc/xray/config.json
+      no_log: true
+      diff: false
+      notify: Restart Xray
+
+    - name: Validate and install Compose configuration
+      ansible.builtin.template:
+        src: compose.yml.j2
+        dest: /opt/bedrin-vpn/compose.yml
+        owner: root
+        group: root
+        mode: '0600'
+        validate: docker compose --file %s config --quiet
+      notify: Restart Xray
+
+    - name: Install the Xray Compose service
+      ansible.builtin.copy:
+        src: bedrin-vpn.service
+        dest: /etc/systemd/system/bedrin-vpn.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart Xray
+
+    - name: Apply validated configuration changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ensure the Xray service is enabled and running
+      ansible.builtin.systemd_service:
+        name: bedrin-vpn
+        daemon_reload: true
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart Xray
+      ansible.builtin.systemd_service:
+        name: bedrin-vpn
+        daemon_reload: true
+        enabled: true
+        state: restarted

@@ -1,0 +1,19 @@
+name: bedrin-vpn
+services:
+  xray:
+    image: {{ xray_image }}
+    command: [run, -config, /etc/xray/config.json]
+    # Standard host routes also reach host-installed Tailscale in Milestone 3.
+    network_mode: host
+    user: '0:0'
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - /opt/bedrin-vpn/xray.json:/etc/xray/config.json:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'

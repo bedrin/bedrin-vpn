@@ -1,0 +1,16 @@
+---
+# Debian packages: no external apt repository or Compose collection.
+docker_version: 26.1.5+dfsg1-9+deb13u1
+docker_compose_version: 2.26.1-4
+# Xray 26.10.10 (upstream prerelease), pinned to its multi-architecture digest.
+xray_image: >-
+  ghcr.io/xtls/xray-core:26.10.10@sha256:ac00cba4be8f428fc65c8c9a4e4c8fa55e3f6270d8a8d54316100ff3946899ce
+xray_port: 443
+xray_xhttp_path: /vpn
+# Choose a public target and SNI; verify TLS 1.3/H2 from Netcup before launch.
+xray_reality_target: ''
+xray_reality_server_name: ''
+# Empty in Milestone 1. Exact /32 IPs, network and ports after policy approval.
+# Entries become native Freedom finalRules allow rules.
+# Example: {ip: ['100.93.14.16/32'], network: tcp, port: '32000'}
+xray_private_access: []

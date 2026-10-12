@@ -1,0 +1,41 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "0.0.0.0",
+    "port": {{ xray_port }},
+    "protocol": "vless",
+    "settings": {
+      "clients": {{ xray_clients | to_json }},
+      "decryption": "none"
+    },
+    "streamSettings": {
+      "network": "xhttp",
+      "security": "reality",
+      "realitySettings": {
+        "show": false,
+        "target": {{ xray_reality_target | to_json }},
+        "xver": 0,
+        "serverNames": [{{ xray_reality_server_name | to_json }}],
+        "privateKey": {{ xray_reality_private_key | to_json }},
+        "shortIds": [{{ xray_reality_short_id | to_json }}]
+      },
+      "xhttpSettings": {
+        "path": {{ xray_xhttp_path | to_json }},
+        "mode": "auto"
+      }
+    }
+  }],
+  "outbounds": [{
+    "protocol": "freedom",
+    "settings": {
+      "finalRules": [
+        {
+          "action": "block",
+          "ip": {{ ([ansible_host] + (ansible_facts['all_ipv4_addresses'] | default([])) + (ansible_facts['all_ipv6_addresses'] | default([]))) | unique | list | to_json }}
+        }{% for permission in xray_private_access %},
+        {{ permission | combine({'action': 'allow'}) | to_json }}{% endfor %}
+
+      ]
+    }
+  }]
+}

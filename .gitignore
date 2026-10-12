@@ -1,0 +1,10 @@
+.DS_Store
+.ansible/
+*.retry
+.venv/
+secrets/
+# Private keys must stay outside this repository.
+*.pem
+*.key
+id_rsa
+id_ed25519
