@@ -1,0 +1,54 @@
+{
+  // Both public VPN servers will use this tag.
+  "tagOwners": {
+    "tag:vpn-entry": ["autogroup:owner", "autogroup:admin"]
+  },
+
+  "grants": [
+    // Preserve unrestricted access for personal devices.
+    // Tagged VPS instances are NOT included as sources.
+    {
+      "src": ["autogroup:member"],
+      "dst": ["*"],
+      "ip": ["*"]
+    },
+
+    // Preserve access to the home Tailscale exit node.
+    {
+      "src": ["autogroup:member"],
+      "dst": ["autogroup:internet"],
+      "ip": ["*"]
+    },
+
+    // VPN servers → ASUS (Plex and regular SSH).
+    {
+      "src": ["tag:vpn-entry"],
+      "dst": ["100.93.14.16"],
+      "ip": ["tcp:32000", "tcp:22"]
+    },
+
+    // VPN servers → JetKVM through ASUS subnet router.
+    {
+      "src": ["tag:vpn-entry"],
+      "dst": ["192.168.2.132"],
+      "ip": ["tcp:80", "tcp:443"]
+    },
+
+    // VPN servers → Windows RDP (when enabled).
+    {
+      "src": ["tag:vpn-entry"],
+      "dst": ["100.78.42.51"],
+      "ip": ["tcp:3389"]
+    }
+  ],
+
+  // Original Tailscale SSH rule — unchanged.
+  "ssh": [
+    {
+      "action": "check",
+      "src": ["autogroup:member"],
+      "dst": ["autogroup:self"],
+      "users": ["autogroup:nonroot", "root"]
+    }
+  ]
+}

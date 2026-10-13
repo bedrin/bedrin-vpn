@@ -224,3 +224,31 @@ pbcopy < "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt"
 In **both Happ and Shadowrocket**, scan the QR in the app or import the copied `vless://` link, select Cherry, connect and browse websites. Open `https://api.ipify.org` through the phone VPN: acceptance requires **`88.216.62.157`** in both apps. Server/client compatibility remains unverified until these real phone tests; the profile supplies TLS, SNI, HTTP/2 and XHTTP automatically, with no Vision flow.
 
 Troubleshoot on Cherry: `sudo systemctl status bedrin-vpn-cherry`; `sudo journalctl -u bedrin-vpn-cherry -n 50`; `sudo docker compose -f /opt/bedrin-vpn-cherry/compose.yml logs --tail 50 caddy xray`. Stop/roll back the new endpoint with `sudo systemctl disable --now bedrin-vpn-cherry`; retain certificate volumes. For later updates restore the last working Cherry config/credentials and rerun its playbook. Netcup is independent and unchanged.
+
+## 8. Tailscale — install first, authenticate manually
+
+`playbooks/tailscale.yml` installs from the [official stable APT repository](https://pkgs.tailscale.com/stable/), selected using each server's distribution and codename, and enables `tailscaled`. It does not authenticate or rerun the VPN playbooks. After deployment approval, install on Netcup first, verify it, then Cherry:
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/tailscale.yml --limit vpn-netcup
+ansible-playbook -i inventory/hosts.yml playbooks/tailscale.yml --limit vpn-cherry
+```
+
+Authenticate each server manually; open its printed login URL on your Mac. These [login flags](https://tailscale.com/docs/reference/tailscale-cli/up) preserve existing DNS and firewall settings. Existing firewall rules must permit the intended Tailscale traffic; no routes, exit node or Tailscale SSH are enabled here.
+
+```bash
+ssh -t bedrin@159.195.124.38 \
+  'sudo tailscale up \
+    --advertise-tags=tag:vpn-entry \
+    --accept-routes=true \
+    --accept-dns=false'
+ssh bedrin@159.195.124.38 'systemctl is-enabled tailscaled; systemctl is-active tailscaled; tailscale status; tailscale ip -4'  
+ssh -t bedrin@88.216.62.157 \
+  'sudo tailscale up \
+    --advertise-tags=tag:vpn-entry \
+    --accept-routes=true \
+    --accept-dns=false'
+ssh bedrin@88.216.62.157 'systemctl is-enabled tailscaled; systemctl is-active tailscaled; tailscale status; tailscale ip -4'
+```
+
+Expect `enabled`, `active`, an authenticated tailnet status and a `100.x.y.z` address. To stop Tailscale on either server, run `sudo systemctl disable --now tailscaled`; the package and login state remain for recovery.

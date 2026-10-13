@@ -1,0 +1,71 @@
+---
+- name: Install Tailscale on Netcup and Cherry without authenticating
+  hosts: netcup:cherry
+  become: true
+  gather_facts: true
+
+  vars:
+    tailscale_repository_url: >-
+      https://pkgs.tailscale.com/stable/{{ ansible_facts.distribution | lower }}
+
+  pre_tasks:
+    - name: Require the existing Debian or Ubuntu administrator
+      ansible.builtin.assert:
+        that:
+          - ansible_user == 'bedrin'
+          - ansible_facts['distribution'] in ['Debian', 'Ubuntu']
+          - ansible_facts['distribution_release'] | length > 0
+        fail_msg: >-
+          Tailscale installation requires Debian or Ubuntu with bedrin and sudo.
+
+  tasks:
+    - name: Install APT prerequisites
+      ansible.builtin.apt:
+        name: [ca-certificates, python3-apt]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        install_recommends: false
+
+    - name: Ensure the APT keyring directory exists
+      ansible.builtin.file:
+        path: /usr/share/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Download the official Tailscale signing key
+      ansible.builtin.get_url:
+        url: >-
+          {{ tailscale_repository_url }}/{{
+          ansible_facts['distribution_release'] }}.noarmor.gpg
+        dest: /usr/share/keyrings/tailscale-archive-keyring.gpg
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Configure the official Tailscale stable APT repository
+      ansible.builtin.get_url:
+        url: >-
+          {{ tailscale_repository_url }}/{{
+          ansible_facts['distribution_release'] }}.tailscale-keyring.list
+        dest: /etc/apt/sources.list.d/tailscale.list
+        owner: root
+        group: root
+        mode: '0644'
+      register: tailscale_repository
+
+    - name: Install Tailscale
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        update_cache: true
+        cache_valid_time: "{{ 0 if tailscale_repository.changed else 3600 }}"
+        install_recommends: false
+
+    - name: Enable and start tailscaled
+      ansible.builtin.systemd_service:
+        name: tailscaled
+        enabled: true
+        state: started
