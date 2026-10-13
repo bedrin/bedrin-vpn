@@ -1,0 +1,10 @@
+---
+# Public key read on the Mac; no private key is copied to the VPS.
+ovh_admin_public_key_file: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+# Ubuntu archive pins, checked 2026-10-13. Same package approach as Cherry.
+# Candidate pins: installation and runtime still need testing on OVHcloud.
+ovh_docker_version: 29.1.3-0ubuntu4.1
+ovh_compose_version: 2.40.3+ds1-0ubuntu1
+# Set only after approval and independent SSH verification, respectively.
+ovh_live_changes_approved: false
+ovh_admin_access_verified: false

@@ -1,0 +1,12 @@
+---
+# Deliberately separate from the working VPN inventory.
+all:
+  vars:
+    ansible_user: bedrin
+    ansible_python_interpreter: /usr/bin/python3
+  children:
+    ovh:
+      hosts:
+        apps-ovh:
+          ansible_host: 57.131.201.160
+          ansible_port: 22

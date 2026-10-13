@@ -7,3 +7,11 @@
 *.key
 id_rsa
 id_ed25519
+# Legacy input may contain local credentials; never add it to this repository.
+/bedrinme-configuration/
+# Only SOPS-encrypted secrets belong in Git. Large backups live outside Git.
+/secrets/*
+!/secrets/*.sops.yml
+/backups/
+*.sql
+*.sql.gz

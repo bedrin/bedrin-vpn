@@ -1,5 +1,8 @@
 # Bedrin VPN — Netcup first
 
+OVHcloud application migration preparation is documented in [MIGRATION.md](MIGRATION.md).
+It uses a separate `inventory/ovh.yml`; the VPN inventory and deployments remain independent.
+
 Netcup (Debian 13, `159.195.124.38`) uses REALITY; Cherry (Ubuntu, `88.216.62.157`) uses Caddy HTTPS. They have separate playbooks and credentials. Home networking comes later. Ansible connects as `bedrin` with `become: true`; no additional admin account or ASUS changes.
 
 ## 1. Bootstrap each VPS — once, in a root SSH session
