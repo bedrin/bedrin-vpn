@@ -1,0 +1,30 @@
+{
+  "log": {"loglevel": "warning"},
+  "inbounds": [{
+    "listen": "127.0.0.1",
+    "port": 10000,
+    "protocol": "vless",
+    "settings": {
+      "clients": {{ xray_clients | to_json }},
+      "decryption": "none"
+    },
+    "streamSettings": {
+      "network": "xhttp",
+      "security": "none",
+      "xhttpSettings": {
+        "path": {{ xray_xhttp_path | to_json }},
+        "mode": "auto"
+      }
+    }
+  }],
+  "outbounds": [{
+    "protocol": "freedom",
+    "streamSettings": {"sockopt": {"domainStrategy": "ForceIPv4"}},
+    "settings": {
+      "finalRules": [{
+        "action": "block",
+        "ip": {{ ([ansible_host] + (ansible_facts['all_ipv4_addresses'] | default([])) + (ansible_facts['all_ipv6_addresses'] | default([]))) | unique | list | to_json }}
+      }]
+    }
+  }]
+}

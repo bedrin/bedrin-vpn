@@ -1,0 +1,161 @@
+---
+- name: Deploy the Cherry VLESS XHTTP HTTPS endpoint
+  hosts: cherry
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Require the bootstrapped Ubuntu administrator
+      ansible.builtin.assert:
+        that:
+          - ansible_user == 'bedrin'
+          - ansible_facts['distribution'] == 'Ubuntu'
+        fail_msg: Cherry must run Ubuntu with bedrin and passwordless sudo.
+
+    - name: Load Cherry SOPS credentials on the Ansible controller
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/../secrets/cherry.sops.yml"
+      no_log: true
+
+    - name: Require distinct Cherry device credentials
+      ansible.builtin.assert:
+        that:
+          - xray_clients | default([]) | length >= 1
+          - >-
+            xray_clients | map(attribute='id') | unique | length
+            == xray_clients | length
+        fail_msg: Supply separate Cherry UUIDs, one per device.
+      no_log: true
+
+    - name: Require populated device UUIDs
+      ansible.builtin.assert:
+        that:
+          - >-
+            item.id is match('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+            ~ '[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+      loop: "{{ xray_clients }}"
+      no_log: true
+
+  tasks:
+    - name: Install Ubuntu base packages and Docker Compose V2
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - python3-apt
+          - docker.io
+          - docker-compose-v2
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        install_recommends: false
+
+    - name: Enable Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Verify the installed Compose version
+      ansible.builtin.command:
+        argv: [docker, compose, version, --short]
+      register: cherry_compose_version
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Require Docker Compose V2
+      ansible.builtin.assert:
+        that: cherry_compose_version.stdout is match('^2[.]')
+      when: not ansible_check_mode
+
+    - name: Check the pinned images
+      ansible.builtin.command:
+        argv: [docker, image, inspect, "{{ item }}"]
+      loop: ["{{ xray_image }}", "{{ caddy_image }}"]
+      register: cherry_image_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Pull missing pinned images
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ item.item }}"]
+      loop: "{{ cherry_image_status.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc != 0
+      changed_when: true
+
+    - name: Protect the Cherry deployment directory
+      ansible.builtin.file:
+        path: /opt/bedrin-vpn-cherry
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Validate and install Cherry Xray configuration
+      ansible.builtin.template:
+        src: cherry-xray.json.j2
+        dest: /opt/bedrin-vpn-cherry/xray.json
+        owner: root
+        group: root
+        mode: '0600'
+        validate: >-
+          docker run --rm --network none --user 0:0
+          --mount type=bind,src=%s,dst=/etc/xray/config.json,readonly
+          {{ xray_image }} run -test -config /etc/xray/config.json
+      no_log: true
+      diff: false
+      notify: Restart Cherry VPN
+
+    - name: Validate and install the Cherry Caddyfile
+      ansible.builtin.template:
+        src: cherry-Caddyfile.j2
+        dest: /opt/bedrin-vpn-cherry/Caddyfile
+        owner: root
+        group: root
+        mode: '0600'
+        validate: >-
+          docker run --rm --network none
+          --mount type=bind,src=%s,dst=/etc/caddy/Caddyfile,readonly
+          {{ caddy_image }} caddy validate
+          --config /etc/caddy/Caddyfile --adapter caddyfile
+      notify: Restart Cherry VPN
+
+    - name: Validate and install Cherry Compose configuration
+      ansible.builtin.template:
+        src: cherry-compose.yml.j2
+        dest: /opt/bedrin-vpn-cherry/compose.yml
+        owner: root
+        group: root
+        mode: '0600'
+        validate: docker compose --file %s config --quiet
+      notify: Restart Cherry VPN
+
+    - name: Install the Cherry Compose service
+      ansible.builtin.copy:
+        src: bedrin-vpn-cherry.service
+        dest: /etc/systemd/system/bedrin-vpn-cherry.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart Cherry VPN
+
+    - name: Apply validated Cherry changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ensure Cherry VPN is enabled and running
+      ansible.builtin.systemd_service:
+        name: bedrin-vpn-cherry
+        daemon_reload: true
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart Cherry VPN
+      ansible.builtin.systemd_service:
+        name: bedrin-vpn-cherry
+        daemon_reload: true
+        enabled: true
+        state: restarted

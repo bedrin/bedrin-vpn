@@ -1,0 +1,39 @@
+name: bedrin-vpn-cherry
+services:
+  xray:
+    image: {{ xray_image }}
+    command: [run, -config, /etc/xray/config.json]
+    network_mode: host
+    user: '0:0'
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - /opt/bedrin-vpn-cherry/xray.json:/etc/xray/config.json:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+  caddy:
+    image: {{ caddy_image }}
+    network_mode: host
+    depends_on: [xray]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - /opt/bedrin-vpn-cherry/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+volumes:
+  caddy_data:
+  caddy_config:

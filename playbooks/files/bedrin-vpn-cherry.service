@@ -1,0 +1,20 @@
+[Unit]
+Description=Cherry VPN (Xray and Caddy via Docker Compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/bedrin-vpn-cherry
+ExecStartPre=/usr/bin/docker compose config --quiet
+ExecStartPre=/usr/bin/docker compose run --rm --no-deps xray run -test -config /etc/xray/config.json
+ExecStartPre=/usr/bin/docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+ExecStart=/usr/bin/docker compose up --no-color --force-recreate
+ExecStop=/usr/bin/docker compose down
+Restart=always
+RestartSec=5
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{{ cherry_domain }} {
+	@xhttp path {{ xray_xhttp_path }} {{ xray_xhttp_path }}/*
+	handle @xhttp {
+		reverse_proxy h2c://127.0.0.1:10000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "Cherry VPN" 200
+	}
+}
