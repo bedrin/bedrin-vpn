@@ -44,6 +44,7 @@
           - ca-certificates
           - curl
           - python3-apt
+          - tcpdump
           - "docker.io={{ docker_version }}"
           - "docker-cli={{ docker_version }}"
           - "docker-compose={{ docker_compose_version }}"

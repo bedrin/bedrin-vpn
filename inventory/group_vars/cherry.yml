@@ -6,3 +6,16 @@ caddy_image: >-
   caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
 cherry_domain: direct.kudyablik.eu
 xray_xhttp_path: /vpn
+# Native Freedom finalRules allow only these approved home services.
+xray_private_access:
+  - ip: ['100.93.14.16/32']  # Plex
+    network: tcp
+    port: '32000'
+  - ip: ['192.168.2.132/32']  # JetKVM
+    network: tcp
+    port: '80,443'
+  - ip: ['192.168.2.132/32']  # JetKVM UDP (all ports)
+    network: udp
+  - ip: ['100.78.42.51/32']  # Windows RDP
+    network: tcp
+    port: '3389'

@@ -21,10 +21,14 @@
     "protocol": "freedom",
     "streamSettings": {"sockopt": {"domainStrategy": "ForceIPv4"}},
     "settings": {
-      "finalRules": [{
-        "action": "block",
-        "ip": {{ ([ansible_host] + (ansible_facts['all_ipv4_addresses'] | default([])) + (ansible_facts['all_ipv6_addresses'] | default([]))) | unique | list | to_json }}
-      }]
+      "finalRules": [
+        {
+          "action": "block",
+          "ip": {{ ([ansible_host] + (ansible_facts['all_ipv4_addresses'] | default([])) + (ansible_facts['all_ipv6_addresses'] | default([]))) | unique | list | to_json }}
+        }{% for permission in xray_private_access %},
+        {{ permission | combine({'action': 'allow'}) | to_json }}{% endfor %}
+
+      ]
     }
   }]
 }
