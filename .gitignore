@@ -2,7 +2,6 @@
 .ansible/
 *.retry
 .venv/
-secrets/
 # Private keys must stay outside this repository.
 *.pem
 *.key
