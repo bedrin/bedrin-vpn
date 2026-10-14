@@ -1,0 +1,7 @@
+---
+# Normal runs install missing packages; explicit maintenance uses latest.
+docker_package_state: present
+# Package names differ between distributions, not between VPS providers.
+docker_packages_by_distribution:
+  Debian: [docker.io, docker-cli, docker-compose]
+  Ubuntu: [docker.io, docker-compose-v2]

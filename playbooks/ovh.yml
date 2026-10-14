@@ -28,7 +28,7 @@
           - ansible_facts['distribution_version'] == '26.04'
           - ansible_facts['distribution_release'] == 'resolute'
           - ansible_facts['architecture'] == 'x86_64'
-        fail_msg: Package pins were checked for Ubuntu 26.04 amd64 only.
+        fail_msg: OVH provisioning expects Ubuntu 26.04 amd64.
 
     - name: Inspect installed package names without installing dependencies
       ansible.builtin.command:
@@ -66,14 +66,12 @@
         that: "'port 22' in ovh_sshd_config.stdout_lines"
 
   tasks:
-    - name: Install Ubuntu Docker Compose V2 and base packages as on Cherry
+    - name: Install and verify the shared Docker base
+      ansible.builtin.import_tasks: tasks/docker.yml
+
+    - name: Install the host firewall package
       ansible.builtin.apt:
-        name:
-          - ca-certificates
-          - python3-apt
-          - ufw
-          - "docker.io={{ ovh_docker_version }}"
-          - "docker-compose-v2={{ ovh_compose_version }}"
+        name: ufw
         state: present
         update_cache: true
         cache_valid_time: 3600
@@ -125,24 +123,6 @@
 
     - name: Apply daemon configuration before verification
       ansible.builtin.meta: flush_handlers
-
-    - name: Enable Docker without giving the administrator docker group access
-      ansible.builtin.systemd_service:
-        name: docker
-        enabled: true
-        state: started
-
-    - name: Verify the installed Compose version
-      ansible.builtin.command:
-        argv: [docker, compose, version, --short]
-      register: ovh_installed_compose
-      changed_when: false
-      when: not ansible_check_mode
-
-    - name: Require Docker Compose V2
-      ansible.builtin.assert:
-        that: ovh_installed_compose.stdout is match('^2[.]')
-      when: not ansible_check_mode
 
     # Native UFW CLI avoids adding an Ansible collection for this small setup.
     - name: Inspect firewall state before changing it

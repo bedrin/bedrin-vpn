@@ -1,0 +1,35 @@
+---
+- name: Require a supported distribution and non-destructive package policy
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] in docker_packages_by_distribution
+      - docker_package_state in ['present', 'latest']
+
+- name: Install base packages and distribution Docker Compose V2
+  ansible.builtin.apt:
+    name: >-
+      {{ ['ca-certificates', 'curl', 'python3-apt']
+      + docker_packages_by_distribution[ansible_facts['distribution']] }}
+    state: "{{ docker_package_state }}"
+    update_cache: true
+    cache_valid_time: "{{ 0 if docker_package_state == 'latest' else 3600 }}"
+    install_recommends: false
+    fail_on_autoremove: true
+
+- name: Enable Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Verify the installed Compose version
+  ansible.builtin.command:
+    argv: [docker, compose, version, --short]
+  register: installed_compose_version
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Require Docker Compose V2
+  ansible.builtin.assert:
+    that: installed_compose_version.stdout is match('^2[.]')
+  when: not ansible_check_mode

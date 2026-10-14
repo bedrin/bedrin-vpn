@@ -1,7 +1,5 @@
 ---
-# Debian packages: no external apt repository or Compose collection.
-docker_version: 26.1.5+dfsg1-9+deb13u1
-docker_compose_version: 2.26.1-4
+# Docker package policy is shared in all.yml; image versions remain deliberate.
 # Xray 26.10.10 (upstream prerelease), pinned to its multi-architecture digest.
 xray_image: >-
   ghcr.io/xtls/xray-core:26.10.10@sha256:ac00cba4be8f428fc65c8c9a4e4c8fa55e3f6270d8a8d54316100ff3946899ce

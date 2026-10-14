@@ -7,6 +7,77 @@ Netcup (Debian 13, `159.195.124.38`) uses REALITY; Cherry (Ubuntu, `88.216.62.15
 
 OVHcloud (Ubuntu 26.04, `57.131.201.160`, inventory host `apps-ovh`) will host the migrated websites. Its bootstrap and provisioning are prepared locally; access and runtime operation remain unverified.
 
+## Quick commands — one server or all three
+
+Run from this repository on your Mac after the setup below. Commands that change servers require deployment/maintenance approval. `site.yml` applies each server's own playbook; Tailscale installation/authentication remains the separate procedure in section 8.
+All-server commands assume all three machines are bootstrapped and reachable. Until OVH access is verified, use `--limit vpn-netcup` or `--limit vpn-cherry`.
+
+**Validate locally — no server connection:**
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --syntax-check
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --list-hosts
+```
+
+**Check SSH and passwordless sudo — read-only, all servers or just Netcup:**
+
+```bash
+ansible -i inventory/hosts.yml all -b -m ansible.builtin.command -a 'id -u'
+ansible -i inventory/hosts.yml all --limit vpn-netcup -b -m ansible.builtin.command -a 'id -u'
+```
+
+**Apply configuration to one server — choose the corresponding command:**
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit vpn-netcup
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit vpn-cherry
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit apps-ovh \
+  -e ovh_live_changes_approved=true -e ovh_admin_access_verified=true
+```
+
+**Apply to all three — only after OVH bootstrap/access is independently verified and provisioning approved:**
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml \
+  -e ovh_live_changes_approved=true -e ovh_admin_access_verified=true
+```
+
+The shared entry point checks OVH's checkpoint before changing any selected server. Then it applies Netcup, Cherry and OVH in that order. Confirm the VPN works after updating one server before proceeding to the others.
+
+**Update Docker/Compose and the common base packages from the configured distribution repositories:**
+
+```bash
+# Update and verify Netcup first.
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit vpn-netcup \
+  -e docker_package_state=latest
+
+# After that check and OVH approval, update all three.
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml \
+  -e docker_package_state=latest \
+  -e ovh_live_changes_approved=true -e ovh_admin_access_verified=true
+```
+
+For a Cherry/OVH-only package update, use its one-server command above with `-e docker_package_state=latest`. Package upgrades can restart Docker and briefly interrupt services; this is an explicit maintenance operation. The commands also reapply the selected server's application configuration.
+
+**Update other OS packages during an approved maintenance window — one server or all:**
+
+```bash
+ansible -i inventory/hosts.yml all --limit vpn-netcup -b \
+  -m ansible.builtin.apt -a 'upgrade=safe update_cache=true'
+ansible -i inventory/hosts.yml all -b \
+  -m ansible.builtin.apt -a 'upgrade=safe update_cache=true'
+```
+
+These commands upgrade packages in the existing OS release; they do not perform a release upgrade or reboot. Check whether a reboot is required and schedule it separately. An OS package upgrade does not update container contents.
+
+### Package and image update policy
+
+All three playbooks use `playbooks/tasks/docker.yml` and the settings in `inventory/group_vars/all.yml`. Debian needs `docker-cli`/`docker-compose`; Ubuntu uses `docker-compose-v2`. That distribution package naming is the only difference in this shared base. Netcup's tcpdump and OVH's firewall/log/storage tasks remain service-specific; this change does not add new firewall rules to the VPN servers.
+
+Host packages have **no exact version pins**. Normal runs use `docker_package_state: present` to install missing packages without requesting upgrades of installed ones. Explicit maintenance uses `latest` to get current repository versions, including available security patches. This is standard [Ansible APT behavior](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/apt_module.html). No package holds or custom APT preferences are added or removed by these playbooks.
+
+Container images remain pinned by tested version/digest. Xray changes can affect mobile compatibility, and WordPress/database upgrades need restore and application checks. Update those image variables deliberately, validate locally, deploy to one server and test before continuing. Avoiding OS package pins does not mean using floating `latest` for applications or databases.
+
 ## 1. Bootstrap each VPS — once, in an administrative root shell
 
 Check your actual Mac SSH key is published at https://github.com/bedrin.keys. All servers import **GitHub public keys for `bedrin`** using `ssh-import-id gh:bedrin`; no private key is copied to a VPS. Verify the VPS SSH host-key fingerprint in the provider console (for example, `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`).
@@ -275,15 +346,16 @@ Expect `enabled`, `active`, an authenticated tailnet status and a `100.x.y.z` ad
 
 Bootstrap `bedrin` using **section 1**, including GitHub key import, validated passwordless sudo and a second key-only SSH session. Keep the original `ubuntu` account available. Use the same Mac Ansible/SOPS setup from section 2; no separate bootstrap playbook or OVH inventory is needed.
 
-OVH uses Ubuntu `docker.io` + `docker-compose-v2`, following Cherry's package approach. Candidate pins are in `inventory/group_vars/ovh.yml`: Docker `29.1.3-0ubuntu4.1` and Compose `2.40.3+ds1-0ubuntu1`. Ubuntu's [release archive](https://archive.ubuntu.com/ubuntu/dists/resolute/) and [security archive](https://security.ubuntu.com/ubuntu/dists/resolute-security/) contained these amd64 packages when checked on 2026-10-13. The VPS must have Ubuntu universe enabled; installation/runtime remain unverified. No foreign-release repository or manual plugin workaround is used.
+OVH uses the same shared Docker task and package policy as Netcup/Cherry. Ubuntu's [release archive](https://archive.ubuntu.com/ubuntu/dists/resolute/) and [security archive](https://security.ubuntu.com/ubuntu/dists/resolute-security/) provide `docker.io` and `docker-compose-v2` for Ubuntu 26.04 (availability checked on 2026-10-13). The VPS must have Ubuntu universe enabled; installation/runtime remain unverified. Package versions follow its configured repositories; no foreign-release repository or manual plugin workaround is used.
 
 The locally installed Ansible core 2.21.5 [supports target Python 3.14](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html), which Ubuntu 26.04 provides along with python3-apt and UFW. Verify the actual OS and sudo behavior on the VPS before provisioning; use the conditional sudo troubleshooting guidance in section 1 if necessary.
 
 Validate locally:
 
 ```bash
-yamllint --strict inventory/hosts.yml inventory/group_vars/ovh.yml playbooks/ovh.yml
-ansible-lint --offline playbooks/ovh.yml
+yamllint --strict inventory/hosts.yml inventory/group_vars/all.yml \
+  inventory/group_vars/ovh.yml playbooks/tasks/docker.yml playbooks/ovh.yml playbooks/site.yml
+ansible-lint --offline playbooks/site.yml
 ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --syntax-check
 ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --list-hosts
 git diff --check
@@ -304,10 +376,10 @@ ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --limit apps-ovh \
   -e ovh_live_changes_approved=true -e ovh_admin_access_verified=true
 ```
 
-The playbook pins Docker/Compose, creates protected `/opt/bedrin-infra` and `/var/lib/bedrin-infra` directories, bounds Docker and journal logs, allows SSH before enabling default-deny UFW, then reconnects. It installs no application and changes no SSH authentication settings. Website staging remains a later approved milestone in [MIGRATION.md](MIGRATION.md).
+The playbook installs distribution Docker/Compose using the shared task, creates protected `/opt/bedrin-infra` and `/var/lib/bedrin-infra` directories, bounds Docker and journal logs, allows SSH before enabling default-deny UFW, then reconnects. It installs no application and changes no SSH authentication settings. Website staging remains a later approved milestone in [MIGRATION.md](MIGRATION.md).
 
 Verify with `sudo docker info`, `sudo docker compose version`, `sudo ufw status verbose`, `free -h`, `df -h` and `systemctl --failed`; rerun once to check idempotence. Initial check mode cannot validate missing packages/services on an empty host.
 
 **Rollback, only when authorized:** through retained `ubuntu`/console access, use `sudo ufw disable` if access is blocked. Restore any preexisting daemon.json from Ansible's backup (or remove only the newly created file on a fresh host) and restart Docker. Remove the new journal drop-in and restart journald if needed. Keep users, packages and data until access is stable; no purge/volume deletion is needed. Bootstrap recovery uses the same retained access to correct the GitHub keys or sudoers entry; do not remove the administrator while it is the only working path.
 
-Local validation on 2026-10-14 passed for YAML/lint, syntax and each playbook's host selection. The OVH approval guard was checked with a local connection and stopped before facts or changes when administrator verification was absent. No live provisioning or restore test has been performed.
+Local validation on 2026-10-14 passed for YAML/lint, shared-entry-point syntax and all/one-server host selection. The `site.yml` OVH approval guard was checked with a local connection and stopped the entire run before facts or changes when approval was absent. No live provisioning, package-update or restore test has been performed.

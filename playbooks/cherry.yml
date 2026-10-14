@@ -37,36 +37,8 @@
       no_log: true
 
   tasks:
-    - name: Install Ubuntu base packages and Docker Compose V2
-      ansible.builtin.apt:
-        name:
-          - ca-certificates
-          - curl
-          - python3-apt
-          - docker.io
-          - docker-compose-v2
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
-        install_recommends: false
-
-    - name: Enable Docker
-      ansible.builtin.systemd_service:
-        name: docker
-        enabled: true
-        state: started
-
-    - name: Verify the installed Compose version
-      ansible.builtin.command:
-        argv: [docker, compose, version, --short]
-      register: cherry_compose_version
-      changed_when: false
-      when: not ansible_check_mode
-
-    - name: Require Docker Compose V2
-      ansible.builtin.assert:
-        that: cherry_compose_version.stdout is match('^2[.]')
-      when: not ansible_check_mode
+    - name: Install and verify the shared Docker base
+      ansible.builtin.import_tasks: tasks/docker.yml
 
     - name: Check the pinned images
       ansible.builtin.command:

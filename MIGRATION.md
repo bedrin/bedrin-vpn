@@ -9,8 +9,9 @@ All reported legacy counts/sizes are owner-provided, not independently verified.
 Keep this milestone here, using **the shared `inventory/hosts.yml` and README
 bootstrap guide**, with an `ovh` group and its own provisioning playbook/variables.
 OVH imports GitHub public keys using `ssh-import-id gh:bedrin`, like Netcup and
-Cherry. Existing VPN host definitions, playbooks, templates and credentials stay
-unchanged. This reuses the Mac toolchain without shared roles or refactoring. A separate
+Cherry. All three playbooks import the same Docker base task and package policy;
+VPN application templates and credentials stay unchanged. `playbooks/site.yml`
+is the common entry point, with `--limit` selecting a server. A separate
 `bedrin-infra` repository would give clearer application ownership, but duplicates
 setup and secret conventions. Recommend the shared conventions here initially;
 moving/renaming a repository requires approval.
@@ -39,6 +40,10 @@ Bootstrap instructions are in [README section 1](README.md#1-bootstrap-each-vps-
 OVH provisioning, package choices, validation and rollback are in
 [README section 9](README.md#9-ovhcloud--provision-before-website-staging).
 Provisioning follows Cherry's Ubuntu Docker/Compose V2 packages.
+Host package versions are not pinned: normal runs install missing packages,
+explicit maintenance updates them from the distribution repositories. Application
+image versions remain deliberate. Copy-paste commands for one/all servers and
+package updates are near the top of [README.md](README.md).
 
 ## Milestones and approval checkpoints
 
