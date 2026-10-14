@@ -1,13 +1,27 @@
-# Bedrin VPN — Netcup first
+# Bedrin infrastructure — Netcup, Cherry and OVHcloud
 
 OVHcloud application migration preparation is documented in [MIGRATION.md](MIGRATION.md).
-It uses a separate `inventory/ovh.yml`; the VPN inventory and deployments remain independent.
+All three servers use `inventory/hosts.yml` and the same administrator bootstrap below. Each has its own provisioning/deployment playbook and group variables.
 
 Netcup (Debian 13, `159.195.124.38`) uses REALITY; Cherry (Ubuntu, `88.216.62.157`) uses Caddy HTTPS. They have separate playbooks and credentials. Home networking comes later. Ansible connects as `bedrin` with `become: true`; no additional admin account or ASUS changes.
 
-## 1. Bootstrap each VPS — once, in a root SSH session
+OVHcloud (Ubuntu 26.04, `57.131.201.160`, inventory host `apps-ovh`) will host the migrated websites. Its bootstrap and provisioning are prepared locally; access and runtime operation remain unverified.
 
-Check your actual Mac SSH key is published at https://github.com/bedrin.keys. Verify the VPS SSH host-key fingerprint in the provider console. Then run **on EACH server**:
+## 1. Bootstrap each VPS — once, in an administrative root shell
+
+Check your actual Mac SSH key is published at https://github.com/bedrin.keys. All servers import **GitHub public keys for `bedrin`** using `ssh-import-id gh:bedrin`; no private key is copied to a VPS. Verify the VPS SSH host-key fingerprint in the provider console (for example, `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`).
+
+Netcup and Cherry already have this bootstrap. For a new server, first obtain explicit approval for creating the user and installing packages. Use its initial administrative login or provider console to obtain a root shell.
+
+**OVHcloud initial access:** retrieve the initial `ubuntu` password privately from OVH's provisioning message/account. From your Mac:
+
+```bash
+ssh -o ControlMaster=no -o ControlPath=none ubuntu@57.131.201.160
+```
+
+Enter the initial password interactively; do not store it in inventory or send it in chat. If access fails, use OVH's console/credential recovery and stop before bootstrap; do not guess passwords or change SSH authentication. **After bootstrap approval**, run `sudo -i` in that session, then use the same commands below as for Netcup/Cherry.
+
+Run **on the server being bootstrapped**, in its root shell:
 
 ```bash
 apt-get update
@@ -19,14 +33,15 @@ chmod 0440 /etc/sudoers.d/90-bedrin
 visudo -cf /etc/sudoers.d/90-bedrin
 ```
 
-Keep the root session open. In a **second Mac terminal** verify both machines independently (expected: `bedrin`, then `0`):
+Keep the initial administrative/root session open. In a **second Mac terminal**, use the corresponding command to verify the server being bootstrapped independently (expected: `bedrin`, then `0`):
 
 ```bash
 ssh -o ControlMaster=no -o ControlPath=none -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no bedrin@159.195.124.38 'id -un; sudo -n id -u'
 ssh -o ControlMaster=no -o ControlPath=none -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no bedrin@88.216.62.157 'id -un; sudo -n id -u'
+ssh -o ControlMaster=no -o ControlPath=none -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no bedrin@57.131.201.160 'id -un; sudo -n id -u'
 ```
 
-Do NOT disable root/password SSH yet; hardening is a separate verified step. On Ubuntu 26.04, test ordinary Ansible `become` first; try `ansible_become_exe: /usr/bin/sudo.ws` only if actually needed.
+Keep OVH's initial `ubuntu` account and provider recovery path operational. Do NOT disable root/password SSH yet; hardening is a separate verified step. On Ubuntu 26.04, test ordinary Ansible `become` first; try `ansible_become_exe: /usr/bin/sudo.ws` only if actually needed. Bootstrap adds the GitHub keys once; later changes to GitHub keys do not automatically update existing servers.
 
 ## 2. Prepare your Mac — once
 
@@ -255,3 +270,44 @@ ssh bedrin@88.216.62.157 'systemctl is-enabled tailscaled; systemctl is-active t
 ```
 
 Expect `enabled`, `active`, an authenticated tailnet status and a `100.x.y.z` address. To stop Tailscale on either server, run `sudo systemctl disable --now tailscaled`; the package and login state remain for recovery.
+
+## 9. OVHcloud — provision before website staging
+
+Bootstrap `bedrin` using **section 1**, including GitHub key import, validated passwordless sudo and a second key-only SSH session. Keep the original `ubuntu` account available. Use the same Mac Ansible/SOPS setup from section 2; no separate bootstrap playbook or OVH inventory is needed.
+
+OVH uses Ubuntu `docker.io` + `docker-compose-v2`, following Cherry's package approach. Candidate pins are in `inventory/group_vars/ovh.yml`: Docker `29.1.3-0ubuntu4.1` and Compose `2.40.3+ds1-0ubuntu1`. Ubuntu's [release archive](https://archive.ubuntu.com/ubuntu/dists/resolute/) and [security archive](https://security.ubuntu.com/ubuntu/dists/resolute-security/) contained these amd64 packages when checked on 2026-10-13. The VPS must have Ubuntu universe enabled; installation/runtime remain unverified. No foreign-release repository or manual plugin workaround is used.
+
+The locally installed Ansible core 2.21.5 [supports target Python 3.14](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html), which Ubuntu 26.04 provides along with python3-apt and UFW. Verify the actual OS and sudo behavior on the VPS before provisioning; use the conditional sudo troubleshooting guidance in section 1 if necessary.
+
+Validate locally:
+
+```bash
+yamllint --strict inventory/hosts.yml inventory/group_vars/ovh.yml playbooks/ovh.yml
+ansible-lint --offline playbooks/ovh.yml
+ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --syntax-check
+ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --list-hosts
+git diff --check
+```
+
+The OVH playbook must list only `apps-ovh`. Netcup, Cherry and Tailscale playbooks retain their existing host groups. These checks are static; they do not verify SSH, packages, firewall behavior or application operation.
+
+After bootstrap, verify ordinary Ansible sudo with this read-only command:
+
+```bash
+ansible -i inventory/hosts.yml apps-ovh -b -m ansible.builtin.command -a 'id -u'
+```
+
+**Only after separate provisioning approval**, inspect the fresh host's enabled Ubuntu sources, `apt-cache policy docker.io docker-compose-v2`, existing Docker configuration/containers and `sudo ufw status verbose`. Confirm the provider firewall allows SSH; stop on an unexpected existing workload or firewall policy. Then run:
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --limit apps-ovh \
+  -e ovh_live_changes_approved=true -e ovh_admin_access_verified=true
+```
+
+The playbook pins Docker/Compose, creates protected `/opt/bedrin-infra` and `/var/lib/bedrin-infra` directories, bounds Docker and journal logs, allows SSH before enabling default-deny UFW, then reconnects. It installs no application and changes no SSH authentication settings. Website staging remains a later approved milestone in [MIGRATION.md](MIGRATION.md).
+
+Verify with `sudo docker info`, `sudo docker compose version`, `sudo ufw status verbose`, `free -h`, `df -h` and `systemctl --failed`; rerun once to check idempotence. Initial check mode cannot validate missing packages/services on an empty host.
+
+**Rollback, only when authorized:** through retained `ubuntu`/console access, use `sudo ufw disable` if access is blocked. Restore any preexisting daemon.json from Ansible's backup (or remove only the newly created file on a fresh host) and restart Docker. Remove the new journal drop-in and restart journald if needed. Keep users, packages and data until access is stable; no purge/volume deletion is needed. Bootstrap recovery uses the same retained access to correct the GitHub keys or sudoers entry; do not remove the administrator while it is the only working path.
+
+Local validation on 2026-10-14 passed for YAML/lint, syntax and each playbook's host selection. The OVH approval guard was checked with a local connection and stopped before facts or changes when administrator verification was absent. No live provisioning or restore test has been performed.

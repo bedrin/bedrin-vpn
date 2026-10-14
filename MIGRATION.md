@@ -6,11 +6,13 @@ All reported legacy counts/sizes are owner-provided, not independently verified.
 
 ## Architecture and repository decision
 
-Keep this milestone here, using **separate `inventory/ovh.yml` and OVH playbooks**.
-The existing VPN inventory, playbooks, templates and credentials stay unchanged.
-This reuses the Mac toolchain without shared roles or refactoring. A separate
+Keep this milestone here, using **the shared `inventory/hosts.yml` and README
+bootstrap guide**, with an `ovh` group and its own provisioning playbook/variables.
+OVH imports GitHub public keys using `ssh-import-id gh:bedrin`, like Netcup and
+Cherry. Existing VPN host definitions, playbooks, templates and credentials stay
+unchanged. This reuses the Mac toolchain without shared roles or refactoring. A separate
 `bedrin-infra` repository would give clearer application ownership, but duplicates
-setup and secret conventions. Recommend the isolated files here initially;
+setup and secret conventions. Recommend the shared conventions here initially;
 moving/renaming a repository requires approval.
 
 Existing conventions: `bedrin` + passwordless sudo, straightforward Ansible,
@@ -33,16 +35,18 @@ data subdirectories during staging. Protect SOPS-rendered secrets with mode 0600
 Keep certificate storage across container recreation. Compose/systemd service
 files and Caddy configuration belong to the staging milestone, not this bootstrap.
 
-Bootstrap/package choices, exact access steps and validation commands are in
-[OVH.md](OVH.md). Provisioning follows Cherry's Ubuntu Docker/Compose V2 packages.
+Bootstrap instructions are in [README section 1](README.md#1-bootstrap-each-vps--once-in-an-administrative-root-shell);
+OVH provisioning, package choices, validation and rollback are in
+[README section 9](README.md#9-ovhcloud--provision-before-website-staging).
+Provisioning follows Cherry's Ubuntu Docker/Compose V2 packages.
 
 ## Milestones and approval checkpoints
 
 | Milestone | Entry criteria | Acceptance / rollback |
 |---|---|---|
-| 1. Local preparation | Repository + legacy Compose inspected | Lint, syntax and host isolation pass. Revert only the eight milestone files. |
+| 1. Local preparation | Repository + legacy Compose inspected | Lint, syntax and playbook host checks pass. Revert the local milestone commits. |
 | 2. Recovery evidence | DO SSH/sudo available; snapshot, backup destination and operational backup explicitly approved | Consistent dump, file archives, manifest/checksums and disposable restore pass. DO keeps serving; discard only disposable copies on failure. |
-| 3. OVH bootstrap/provision | Initial credentials/console available; separate approval for each playbook | Fresh bedrin key-only session + sudo work; Compose V2 and firewall verified; second run has no changes. Retain ubuntu/console; recover configuration through them. |
+| 3. OVH bootstrap/provision | Initial credentials/console available; manual bootstrap and provisioning separately approved | Fresh bedrin GitHub-key session + sudo work; Compose V2 and firewall verified; second run has no changes. Retain ubuntu/console; recover configuration through them. |
 | 4. Private staging/upgrades | Verified independent backups; OVH provision approved and verified; restore approved | Each upgrade step passes data/render checks. Restore the preceding staging checkpoint on failure; DO remains production. |
 | 5. Acceptance | Supported stack and Sniffy staged | All checks below pass; unresolved differences block cutover. |
 | 6. Cutover | Explicit traffic/DNS approval; agreed read-only window and final backup | Freeze old writes, final dump/files sync, restore/revalidate, change DNS, verify TLS/apps. Keep DO for rollback. |
