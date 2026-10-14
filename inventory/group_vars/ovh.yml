@@ -1,6 +1,0 @@
----
-# Bootstrap bedrin with GitHub public keys using README section 1.
-# Docker package policy is shared in all.yml, as on Netcup and Cherry.
-# Set only after approval and independent SSH verification, respectively.
-ovh_live_changes_approved: false
-ovh_admin_access_verified: false

@@ -1,13 +1,17 @@
 # DigitalOcean → OVHcloud migration
 
-Milestone 1: local preparation only (2026-10-14). No server connections,
-snapshots, backups, package installations, restores or DNS changes were made.
+Milestone 1: agent work is local preparation only (2026-10-14). No server
+connections, snapshots, backups, package installations, restores or DNS changes
+were made by the agent.
 All reported legacy counts/sizes are owner-provided, not independently verified.
+The owner confirmed OVH Ansible SSH/sudo access on 2026-10-14 (`id -u` returned
+`0`). The one-time access/approval flags were removed; live provisioning still
+requires explicit operational approval.
 
 ## Architecture and repository decision
 
 Keep this milestone here, using **the shared `inventory/hosts.yml` and README
-bootstrap guide**, with an `ovh` group and its own provisioning playbook/variables.
+bootstrap guide**, with an `ovh` group and its own provisioning playbook.
 OVH imports GitHub public keys using `ssh-import-id gh:bedrin`, like Netcup and
 Cherry. All three playbooks import the same Docker base task and package policy;
 VPN application templates and credentials stay unchanged. `playbooks/site.yml`
@@ -26,15 +30,17 @@ Target: Caddy → official WordPress Apache image + private MySQL; a separate
 Sniffy container behind Caddy. Only Caddy publishes public HTTP(S) ports.
 Use separate application networks; database has **no published port**. Caddy
 does not need access to the database network. No Docker socket in applications.
-Docker [published ports bypass UFW](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
 Staging ports must bind to loopback; later publish only Caddy's intended ports.
-Host UFW alone does not protect accidentally published database/application ports.
 Configuration: `/opt/bedrin-infra`; persistent application files:
 `/var/lib/bedrin-infra`. Root owns the parents; set service-specific UID/GID on
 data subdirectories during staging. Protect SOPS-rendered secrets with mode 0600,
 `no_log: true` and `diff: false`; never copy the age identity to a server.
 Keep certificate storage across container recreation. Compose/systemd service
 files and Caddy configuration belong to the staging milestone, not this bootstrap.
+Every future OVH application service must set Compose logging to `json-file`,
+`max-size: "10m"`, `max-file: "3"`, matching Netcup/Cherry. Review all services and
+run `docker compose config --quiet` before deployment. No host firewall, Docker
+daemon logging or journald customization is part of provisioning.
 
 Bootstrap instructions are in [README section 1](README.md#1-bootstrap-each-vps--once-in-an-administrative-root-shell);
 OVH provisioning, package choices, validation and rollback are in
@@ -49,9 +55,9 @@ package updates are near the top of [README.md](README.md).
 
 | Milestone | Entry criteria | Acceptance / rollback |
 |---|---|---|
-| 1. Local preparation | Repository + legacy Compose inspected | Lint, syntax and playbook host checks pass. Revert the local milestone commits. |
+| 1. Local preparation | Repository + legacy Compose inspected | Lint, syntax and playbook host checks pass. Review the local diff; discard only the intended local changes if needed. |
 | 2. Recovery evidence | DO SSH/sudo available; snapshot, backup destination and operational backup explicitly approved | Consistent dump, file archives, manifest/checksums and disposable restore pass. DO keeps serving; discard only disposable copies on failure. |
-| 3. OVH bootstrap/provision | Initial credentials/console available; manual bootstrap and provisioning separately approved | Fresh bedrin GitHub-key session + sudo work; Compose V2 and firewall verified; second run has no changes. Retain ubuntu/console; recover configuration through them. |
+| 3. OVH bootstrap/provision | Bootstrapped SSH/sudo access; provisioning explicitly approved | Fresh bedrin GitHub-key session + sudo work; Compose V2 and protected directories verified; second run has no changes. Retain ubuntu/console; recover access through them. |
 | 4. Private staging/upgrades | Verified independent backups; OVH provision approved and verified; restore approved | Each upgrade step passes data/render checks. Restore the preceding staging checkpoint on failure; DO remains production. |
 | 5. Acceptance | Supported stack and Sniffy staged | All checks below pass; unresolved differences block cutover. |
 | 6. Cutover | Explicit traffic/DNS approval; agreed read-only window and final backup | Freeze old writes, final dump/files sync, restore/revalidate, change DNS, verify TLS/apps. Keep DO for rollback. |

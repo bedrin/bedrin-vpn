@@ -2,33 +2,20 @@
 - name: Provision the fresh OVHcloud host without deploying applications
   hosts: ovh
   become: true
-  gather_facts: false
+  gather_facts: true
   environment:
     LC_ALL: C
 
   pre_tasks:
-    - name: Require approval and independently verified administrator access
+    - name: Require the expected Ubuntu administrator, release and architecture
       ansible.builtin.assert:
         that:
-          - ovh_live_changes_approved | bool
-          - ovh_admin_access_verified | bool
           - ansible_user == 'bedrin'
-          - ansible_port | default(22) | int == 22
-        fail_msg: >-
-          Approve provisioning and verify bedrin SSH and sudo in a separate
-          session first. This milestone expects the existing SSH port 22.
-
-    - name: Gather facts after approval
-      ansible.builtin.setup:
-
-    - name: Require the verified Ubuntu release and architecture
-      ansible.builtin.assert:
-        that:
           - ansible_facts['distribution'] == 'Ubuntu'
           - ansible_facts['distribution_version'] == '26.04'
           - ansible_facts['distribution_release'] == 'resolute'
           - ansible_facts['architecture'] == 'x86_64'
-        fail_msg: OVH provisioning expects Ubuntu 26.04 amd64.
+        fail_msg: OVH provisioning expects bedrin on Ubuntu 26.04 amd64.
 
     - name: Inspect installed package names without installing dependencies
       ansible.builtin.command:
@@ -54,28 +41,9 @@
             not in ovh_installed_packages.stdout
         fail_msg: Inspect the existing runtime before changing packages.
 
-    - name: Verify the existing SSH listener configuration
-      ansible.builtin.command:
-        argv: [/usr/sbin/sshd, -T]
-      register: ovh_sshd_config
-      changed_when: false
-      check_mode: false
-
-    - name: Require the current SSH port before preparing firewall rules
-      ansible.builtin.assert:
-        that: "'port 22' in ovh_sshd_config.stdout_lines"
-
   tasks:
     - name: Install and verify the shared Docker base
       ansible.builtin.import_tasks: tasks/docker.yml
-
-    - name: Install the host firewall package
-      ansible.builtin.apt:
-        name: ufw
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
-        install_recommends: false
 
     - name: Create protected application and persistent storage directories
       ansible.builtin.file:
@@ -84,99 +52,4 @@
         owner: root
         group: root
         mode: '0700'
-      loop: [/opt/bedrin-infra, /var/lib/bedrin-infra, /etc/docker]
-
-    - name: Validate and install bounded Docker logging
-      ansible.builtin.copy:
-        content: |
-          {
-            "log-driver": "json-file",
-            "log-opts": {"max-size": "10m", "max-file": "3"}
-          }
-        dest: /etc/docker/daemon.json
-        owner: root
-        group: root
-        mode: '0644'
-        backup: true
-        validate: /usr/bin/dockerd --validate --config-file=%s
-      notify: Restart OVH Docker
-
-    - name: Create the journal configuration directory
-      ansible.builtin.file:
-        path: /etc/systemd/journald.conf.d
-        state: directory
-        owner: root
-        group: root
-        mode: '0755'
-
-    - name: Bound system journal disk usage
-      ansible.builtin.copy:
-        content: |
-          [Journal]
-          SystemMaxUse=200M
-          RuntimeMaxUse=50M
-        dest: /etc/systemd/journald.conf.d/60-bedrin-infra.conf
-        owner: root
-        group: root
-        mode: '0644'
-      notify: Restart OVH journal
-
-    - name: Apply daemon configuration before verification
-      ansible.builtin.meta: flush_handlers
-
-    # Native UFW CLI avoids adding an Ansible collection for this small setup.
-    - name: Inspect firewall state before changing it
-      ansible.builtin.command:
-        argv: [ufw, status, verbose]
-      register: ovh_firewall_before
-      changed_when: false
-      when: not ansible_check_mode
-
-    - name: Allow SSH before enabling the firewall
-      ansible.builtin.command:
-        argv: [ufw, allow, 22/tcp]
-      register: ovh_firewall_ssh
-      changed_when: >-
-        'Rule added' in ovh_firewall_ssh.stdout
-        or 'Rules updated' in ovh_firewall_ssh.stdout
-      when: not ansible_check_mode
-
-    - name: Deny unsolicited host traffic while permitting outbound traffic
-      ansible.builtin.command:
-        argv: [ufw, default, "{{ item.policy }}", "{{ item.direction }}"]
-      loop:
-        - {policy: deny, direction: incoming}
-        - {policy: allow, direction: outgoing}
-      changed_when: true
-      when:
-        - not ansible_check_mode
-        - >-
-          'Default: deny (incoming), allow (outgoing)'
-          not in ovh_firewall_before.stdout
-
-    - name: Enable the firewall after the SSH rule is installed
-      ansible.builtin.command:
-        argv: [ufw, --force, enable]
-      changed_when: true
-      when:
-        - not ansible_check_mode
-        - "'Status: active' not in ovh_firewall_before.stdout"
-
-    - name: Close the shared SSH connection for an independent reconnect
-      ansible.builtin.meta: reset_connection
-
-    - name: Verify administrator reconnection after firewall changes
-      ansible.builtin.wait_for_connection:
-        timeout: 30
-      when: not ansible_check_mode
-
-  handlers:
-    - name: Restart OVH Docker
-      ansible.builtin.systemd_service:
-        name: docker
-        state: restarted
-
-    - name: Restart OVH journal
-      ansible.builtin.systemd_service:
-        name: systemd-journald
-        state: restarted
+      loop: [/opt/bedrin-infra, /var/lib/bedrin-infra]

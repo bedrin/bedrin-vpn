@@ -1,20 +1,4 @@
 ---
-# Check OVH's migration checkpoint before changing any selected server.
-- name: Check approval for selected OVH provisioning
-  hosts: all
-  gather_facts: false
-  any_errors_fatal: true
-  tasks:
-    - name: Require OVH approval and independently verified administrator access
-      ansible.builtin.assert:
-        that:
-          - ovh_live_changes_approved | bool
-          - ovh_admin_access_verified | bool
-        fail_msg: >-
-          Bootstrap and independently verify OVH access, then approve its
-          provisioning before including apps-ovh. Use --limit for a VPN server.
-      when: "'ovh' in group_names"
-
 - name: Apply Netcup configuration
   ansible.builtin.import_playbook: netcup.yml
 
