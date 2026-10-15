@@ -1,0 +1,90 @@
+---
+# Local disaster-recovery replay fixture; not an OVH staging deployment.
+# DISASTER_RECOVERY.md uses this file and its Apache/PHP/Caddy mounts.
+# Never point LOCAL_DIR at the accepted baseline or production data.
+services:
+  db:
+    image: ${MYSQL_IMAGE:?Set the exact database image}
+    platform: ${MYSQL_PLATFORM:-linux/arm64}
+    pull_policy: never
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wordpress
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_root_password, db_password]
+    volumes:
+      - type: bind
+        source: ${LOCAL_DIR:?Set the disposable local clone directory}/mysql
+        target: /var/lib/mysql
+        bind:
+          create_host_path: false
+    networks: [isolated]
+    mem_limit: 1g
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$(cat /run/secrets/db_root_password)"
+          mysql --protocol=socket -uroot -e 'SELECT 1' >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+  wordpress:
+    image: ${WORDPRESS_IMAGE:?Set the exact application image}
+    platform: ${WORDPRESS_PLATFORM:-linux/arm64}
+    pull_policy: never
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [sh, -c, 'a2enmod headers >/dev/null && exec apache2-foreground']
+    secrets: [db_password, local_admin_password]
+    volumes:
+      - type: bind
+        source: ${LOCAL_DIR:?Set the disposable local clone directory}/wordpress
+        target: /var/www/html
+        bind:
+          create_host_path: false
+      - ${LOCAL_DIR:?Set the disposable local clone directory}/logs:/var/log/wp-local
+      - ${LOCAL_DIR:?Set the disposable local clone directory}/wp-cli.phar:/opt/wp-cli.phar:ro
+      - ./apache.conf:/etc/apache2/conf-enabled/local-clone.conf:ro
+      - ./php.ini:/usr/local/etc/php/conf.d/local-clone.ini:ro
+      - ${LOCAL_DIR:?Set the disposable local clone directory}/local-clone-guards.php:/var/www/html/wp-content/mu-plugins/local-clone-guards.php:ro
+    networks: [isolated, app]
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+  web:
+    # Docker Desktop does not publish this clone's internal-network port.
+    # Only this HTTP proxy joins the normal bridge; PHP and DB have no egress.
+    image: >-
+      caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
+    pull_policy: never
+    depends_on: [wordpress]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs: [/data, /config]
+    ports: ['127.0.0.1:${LOCAL_PORT:-18081}:80']
+    networks: [front, app]
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+secrets:
+  db_root_password:
+    file: ${LOCAL_DIR:?Set the disposable local clone directory}/db-root-password
+  db_password:
+    file: ${LOCAL_DIR:?Set the disposable local clone directory}/db-password
+  local_admin_password:
+    file: ${LOCAL_DIR:?Set the disposable local clone directory}/admin-password
+networks:
+  isolated:
+    internal: true
+  app:
+    internal: true
+  front: {}

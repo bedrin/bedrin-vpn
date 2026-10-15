@@ -1,0 +1,296 @@
+---
+# Preparation only: no container start, restore or public exposure.
+# Not imported by site.yml. Use a recovery-only inventory for a replacement VPS.
+- name: Prepare the separately approved WordPress production configuration
+  hosts: ovh
+  become: true
+  gather_facts: true
+  vars:
+    wordpress_deploy_dir: /opt/bedrin-infra/wordpress-production
+    wordpress_resend_enabled: false
+    wordpress_data_dir: /var/lib/bedrin-infra/wordpress-production
+    wordpress_cron_enabled: false
+    wordpress_offline_images: false
+    wordpress_release_dir: >-
+      {{ wordpress_deploy_dir }}/releases/{{ wordpress_release_id }}
+
+  pre_tasks:
+    - name: Require the provisioned OVH host and an explicit immutable release
+      ansible.builtin.assert:
+        that:
+          - ansible_user == 'bedrin'
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['distribution_version'] == '26.04'
+          - ansible_facts['architecture'] == 'x86_64'
+          - wordpress_release_id | default('') is match('^[a-zA-Z0-9][a-zA-Z0-9._-]+$')
+          - wordpress_release_sha256 | default('') is match('^[a-f0-9]{64}$')
+          - wordpress_release_archive | default('') | length > 0
+          - wordpress_acme_email | default('') is match('^[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+$')
+        fail_msg: Supply the reviewed release archive, ID and SHA-256 on the Mac.
+
+    - name: Verify the controller release checksum before transfer
+      ansible.builtin.stat:
+        path: "{{ wordpress_release_archive }}"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      become: false
+      register: wordpress_archive
+
+    - name: Require the expected application archive
+      ansible.builtin.assert:
+        that:
+          - wordpress_archive.stat.isreg | default(false)
+          - wordpress_archive.stat.checksum == wordpress_release_sha256
+
+    - name: Load application credentials on the Mac using existing SOPS conventions
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/../secrets/wordpress-production.sops.yml"
+      no_log: true
+
+    - name: Require fresh hexadecimal application credentials and all eight salts
+      ansible.builtin.assert:
+        that:
+          - wordpress_db_root_password is match('^[a-f0-9]{64}$')
+          - wordpress_db_password is match('^[a-f0-9]{64}$')
+          - wordpress_db_root_password != wordpress_db_password
+          - >-
+            wordpress_salts.keys() | sort ==
+            ['AUTH_KEY', 'AUTH_SALT', 'LOGGED_IN_KEY', 'LOGGED_IN_SALT',
+             'NONCE_KEY', 'NONCE_SALT', 'SECURE_AUTH_KEY', 'SECURE_AUTH_SALT']
+          - wordpress_salts.values() | unique | length == 8
+          - >-
+            wordpress_salts.values() | select('match', '^[a-f0-9]{64}$')
+            | list | length == 8
+      no_log: true
+
+    - name: Validate optional Resend credentials without disclosing them
+      ansible.builtin.assert:
+        that:
+          - wordpress_resend_api_key | default('') is match('^re_[A-Za-z0-9_-]{10,200}$')
+      when: wordpress_resend_enabled | bool
+      no_log: true
+
+    - name: Verify existing Docker Compose without changing host packages
+      ansible.builtin.command: docker compose version
+      changed_when: false
+      check_mode: false
+
+  tasks:
+    - name: Create private application and release directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - "{{ wordpress_deploy_dir }}"
+        - "{{ wordpress_deploy_dir }}/releases"
+        - "{{ wordpress_release_dir }}"
+        - "{{ wordpress_data_dir }}"
+        - "{{ wordpress_data_dir }}/caddy"
+
+    - name: Create MySQL and WordPress persistent directories with image UIDs
+      ansible.builtin.file:
+        path: "{{ wordpress_data_dir }}/{{ item.path }}"
+        state: directory
+        owner: "{{ item.uid }}"
+        group: "{{ item.uid }}"
+        mode: '0750'
+      loop:
+        - {path: mysql, uid: '999'}
+        - {path: uploads, uid: '33'}
+
+    - name: Inspect the existing release identity
+      ansible.builtin.stat:
+        path: "{{ wordpress_release_dir }}/release.sha256"
+        checksum_algorithm: sha256
+      register: wordpress_existing_release
+
+    - name: Refuse to replace an existing immutable release with different code
+      ansible.builtin.assert:
+        that:
+          - >-
+            not wordpress_existing_release.stat.exists or
+            wordpress_existing_release.stat.checksum ==
+            ((wordpress_release_sha256 ~ '\n') | hash('sha256'))
+        fail_msg: Use a new release ID for changed application code.
+
+    - name: Unpack the reviewed prepatched release once
+      ansible.builtin.unarchive:
+        src: "{{ wordpress_release_archive }}"
+        dest: "{{ wordpress_release_dir }}"
+        owner: root
+        group: root
+        creates: "{{ wordpress_release_dir }}/release.sha256"
+
+    - name: Record the immutable archive identity
+      ansible.builtin.copy:
+        content: "{{ wordpress_release_sha256 }}\n"
+        dest: "{{ wordpress_release_dir }}/release.sha256"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Check the approved Resend assets in the immutable release
+      ansible.builtin.stat:
+        path: "{{ wordpress_release_dir }}/wordpress/wp-content/{{ item }}"
+      loop:
+        - plugins/resend/resend.php
+        - mu-plugins/wordpress-resend.php
+      register: wordpress_resend_assets
+      when: wordpress_resend_enabled | bool
+
+    - name: Require the reviewed mail release before enabling Resend
+      ansible.builtin.assert:
+        that: item.stat.isreg | default(false)
+      loop: "{{ wordpress_resend_assets.results }}"
+      when: wordpress_resend_enabled | bool
+
+    - name: Write the protected Resend key file separately from application code
+      ansible.builtin.copy:
+        content: "{{ wordpress_resend_api_key if wordpress_resend_enabled | bool else '' }}\n"
+        dest: "{{ wordpress_deploy_dir }}/resend-api-key"
+        owner: root
+        group: '33'
+        mode: '0640'
+      no_log: true
+      diff: false
+
+    - name: Check existing database secret files before any password change
+      ansible.builtin.stat:
+        path: "{{ wordpress_deploy_dir }}/{{ item.name }}"
+        checksum_algorithm: sha256
+      loop:
+        - {name: db-root-password, value: "{{ wordpress_db_root_password }}"}
+        - {name: db-password, value: "{{ wordpress_db_password }}"}
+      register: wordpress_existing_secrets
+      no_log: true
+
+    - name: Require a separately coordinated rotation for existing database passwords
+      ansible.builtin.assert:
+        that:
+          - >-
+            not item.stat.exists or
+            item.stat.checksum == ((item.item.value ~ '\n') | hash('sha256'))
+        fail_msg: Database file changes alone do not rotate an initialized MySQL user.
+      loop: "{{ wordpress_existing_secrets.results }}"
+      no_log: true
+
+    - name: Write private database secret files
+      ansible.builtin.copy:
+        content: "{{ item.value }}\n"
+        dest: "{{ wordpress_deploy_dir }}/{{ item.name }}"
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - name: db-root-password
+          value: "{{ wordpress_db_root_password }}"
+          group: root
+          mode: '0600'
+        - name: db-password
+          value: "{{ wordpress_db_password }}"
+          group: '33'
+          mode: '0640'
+      no_log: true
+      diff: false
+
+    - name: Install the protected WordPress configuration
+      ansible.builtin.template:
+        src: wordpress-production-config.php.j2
+        dest: "{{ wordpress_deploy_dir }}/wp-config.php"
+        owner: root
+        group: '33'
+        mode: '0640'
+      no_log: true
+      diff: false
+
+    - name: Prepare the public Caddyfile without starting it
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../apps/wordpress/Caddyfile"
+        dest: "{{ wordpress_deploy_dir }}/Caddyfile"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Install application PHP mail and log settings
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../apps/wordpress/php.ini"
+        dest: "{{ wordpress_deploy_dir }}/php.ini"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Install separate production paths for Compose
+      ansible.builtin.copy:
+        content: |
+          PRODUCTION_RELEASE_DIR={{ wordpress_release_dir }}
+          PRODUCTION_DATA_DIR={{ wordpress_data_dir }}
+          PRODUCTION_CONFIG_DIR={{ wordpress_deploy_dir }}
+          ACME_EMAIL={{ wordpress_acme_email }}
+          {% if wordpress_offline_images | bool %}
+          COMPOSE_FILE={{ wordpress_deploy_dir }}/compose.yml:{{ wordpress_deploy_dir }}/images-offline.yml
+          {% endif %}
+        dest: "{{ wordpress_deploy_dir }}/production.env"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Prepare exact image aliases only when using a verified offline recovery kit
+      ansible.builtin.copy:
+        content: |
+          services:
+            db:
+              image: bedrin-dr:mysql-8.4.11
+              pull_policy: never
+            wordpress:
+              image: bedrin-dr:wordpress-7.1.3-php8.3
+              pull_policy: never
+            caddy:
+              image: bedrin-dr:caddy-2.11.7
+              pull_policy: never
+        dest: "{{ wordpress_deploy_dir }}/images-offline.yml"
+        owner: root
+        group: root
+        mode: '0600'
+      when: wordpress_offline_images | bool
+
+    - name: Prepare the production Compose configuration without starting it
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../apps/wordpress/compose.yml"
+        dest: "{{ wordpress_deploy_dir }}/compose.yml"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: >-
+          docker compose --env-file {{ wordpress_deploy_dir }}/production.env
+          --file %s config --quiet
+
+    - name: Validate the complete Compose configuration including recovery overrides
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-directory
+          - "{{ wordpress_deploy_dir }}"
+          - --env-file
+          - "{{ wordpress_deploy_dir }}/production.env"
+          - config
+          - --quiet
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Install the Compose unit without starting or restarting applications
+      ansible.builtin.copy:
+        src: bedrin-wordpress-production.service
+        dest: /etc/systemd/system/bedrin-wordpress-production.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload production WordPress unit
+
+  handlers:
+    - name: Reload production WordPress unit
+      ansible.builtin.systemd_service:
+        daemon_reload: true

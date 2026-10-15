@@ -1,0 +1,2 @@
+# Unified-diff context spaces/tabs are required for the upstream theme patch.
+apps/wordpress/theme-compat.patch -whitespace

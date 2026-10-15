@@ -1,0 +1,20 @@
+[Unit]
+Description=WordPress production (Docker Compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/bedrin-infra/wordpress-production
+ExecStartPre=/usr/bin/docker compose --env-file production.env config --quiet
+ExecStartPre=/usr/bin/docker compose --env-file production.env up -d --wait db
+ExecStartPre=/usr/bin/docker compose --env-file production.env run --rm --no-deps --entrypoint php wordpress /opt/wp-cli.phar --allow-root --skip-plugins --skip-themes core is-installed
+ExecStart=/usr/bin/docker compose --env-file production.env up -d --wait
+ExecStop=/usr/bin/docker compose --env-file production.env stop
+TimeoutStartSec=180
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

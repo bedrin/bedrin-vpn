@@ -1,0 +1,42 @@
+---
+# Disposable local database only. Never point RECOVERY_DIR at live data.
+services:
+  db:
+    # Captured from DigitalOcean's running MySQL 5.7.31 image.
+    image: >-
+      ${RECOVERY_MYSQL_IMAGE:-mysql@sha256:14fd47ec8724954b63d1a236d2299b8da25c9bbb8eacc739bb88038d82da4919}
+    platform: ${RECOVERY_PLATFORM:-linux/amd64}
+    # The approved backup retains the image; restore should work offline.
+    pull_policy: never
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+    secrets: [db_root_password]
+    volumes:
+      - type: bind
+        source: ${RECOVERY_DIR:?Set an absolute disposable directory}/mysql
+        target: /var/lib/mysql
+        bind:
+          create_host_path: false
+    networks: [isolated]
+    mem_limit: 1g
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$$(cat /run/secrets/db_root_password)"
+          mysql --protocol=socket -uroot -e 'SELECT 1' >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+secrets:
+  db_root_password:
+    file: ${RECOVERY_DIR:?Set an absolute disposable directory}/db-root-password
+networks:
+  isolated:
+    internal: true

@@ -1,0 +1,15 @@
+---
+# Accepted release, never replace this ID with another archive.
+release_id: 20261015-media02
+archive: wordpress-20261015-media02.tar.gz
+sha256: b69faeb5493b6943173021b07d36b2b5e84161a59e89339216f955f298968d0a
+wordpress: 7.1.3
+php: 8.3.35
+mysql: 8.4.11
+caddy: 2.11.7
+wp_cli: 2.12.0
+inputs_archive: release-inputs.tar.gz.age
+inputs_sha256: 14bded47a3ff51df25a585f429165ec801268d6ae6f6bc6b36ac70a5417a6db2
+# The inputs contain original theme, pinned ZIPs, fonts, CLI and cache, not secrets.
+# Their individual hashes are in release-inputs.sha256 and the encrypted archive.
+# Compose is the runtime image/digest source of truth. See DISASTER_RECOVERY.md.

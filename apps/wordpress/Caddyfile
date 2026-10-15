@@ -1,0 +1,27 @@
+{
+	admin off
+	email {$ACME_EMAIL}
+	cert_issuer acme {
+		dir https://acme-v02.api.letsencrypt.org/directory
+	}
+}
+
+www.zmirnofa.me {
+	redir https://zmirnofa.me{uri} permanent
+}
+
+zmirnofa.me {
+	header Referrer-Policy strict-origin-when-cross-origin
+	# Existing article embeds approved by the owner; tracking/newsletters stay blocked.
+	header Content-Security-Policy "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.instagram.com/embed.js https://platform.twitter.com https://cdn.syndication.twimg.com https://zmirnofa.disqus.com https://c.disquscdn.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.staticflickr.com https://s.w.org/images/core/emoji/; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; frame-src 'self' blob: https://giphy.com/embed/ https://www.google.com/maps/ https://www.youtube.com/embed/ https://www.youtube-nocookie.com/embed/ https://w.soundcloud.com/player/ https://www.instagram.com/ https://platform.twitter.com/ https://www.flickr.com/photos/ https://disqus.com; form-action 'self'; object-src 'none'; base-uri 'self'"
+	@upload_scripts path_regexp (?i)^/wp-content/uploads/.*\.(php[0-9]?|phtml|phar)(/|$)
+	respond @upload_scripts 403
+	reverse_proxy wordpress:80
+}
+
+demo.sniffy.io {
+	# Actuator is disabled in the application; deny legacy diagnostic routes too.
+	@diagnostics path_regexp (?i)^/(manage|actuator|health|env|metrics|heapdump|shutdown|dump|trace|beans|configprops|autoconfig|mappings|loggers|jolokia|logfile|auditevents|info)(/|;|$)
+	respond @diagnostics 404
+	reverse_proxy sniffy:8080
+}

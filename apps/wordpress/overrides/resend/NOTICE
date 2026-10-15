@@ -1,0 +1,11 @@
+Source: https://github.com/resend/resend-wordpress
+Official package: https://downloads.wordpress.org/plugin/resend.1.0.0.zip
+Upstream version: 1.0.0; license: GPL-2.0 (see LICENSE).
+Upstream ZIP SHA256: 15df97e6b961a74ccaa2e6712523479bced2997aab3c77e75e9f3b64291e908c
+
+wp-mail.php is the accepted 20261015-media02 transport, maintained directly here.
+It preserves filtered attributes and Reply-To/CC/BCC; normalizes attachments;
+fixes the sender variable; tolerates absent header captures/admin error UI.
+SHA256: 14b79b5ed0a27927340d7919d4a9d00df58d4e2678a4e2647306d416578d2761
+Copy over the verified upstream package only when assembling a new release.
+No live container edits, second transport, new dependency or environment paths.

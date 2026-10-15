@@ -1,11 +1,50 @@
 # Bedrin infrastructure — Netcup, Cherry and OVHcloud
 
-OVHcloud application migration preparation is documented in [MIGRATION.md](MIGRATION.md).
-All three servers use `inventory/hosts.yml` and the same administrator bootstrap below. Each has its own provisioning/deployment playbook; shared and server-specific settings live in `inventory/group_vars/`.
+Simple Ansible + Docker Compose + SOPS infrastructure. Shared administrator
+bootstrap, inventory and Docker tasks; independent VPN/application deployments.
 
-Netcup (Debian 13, `159.195.124.38`) uses REALITY; Cherry (Ubuntu, `88.216.62.157`) uses Caddy HTTPS. They have separate playbooks and credentials. Home networking comes later. Ansible connects as `bedrin` with `become: true`; no additional admin account or ASUS changes.
+- Netcup `159.195.124.38`: REALITY VPN. Cherry `88.216.62.157`: HTTPS VPN.
+  Existing deployments and guides below are unchanged.
+- OVH `57.131.201.160` (`apps-ovh`): production WordPress/MySQL, Sniffy and one
+  shared public Caddy. Private staging is stopped/disabled; its data is preserved.
+- [OPERATIONS.md](OPERATIONS.md): application commands, release/plugin policy,
+  staging receipt and still-blocked DigitalOcean retirement. Preserve DO's
+  **sniffy-static-website** App Platform app, DNS zones and account.
+- [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md): verified artifacts, reproducible
+  release build, logical recovery and backup procedures. No extra backup service.
 
-OVHcloud (Ubuntu 26.04, `57.131.201.160`, inventory host `apps-ovh`) will host the migrated websites. The owner confirmed working Ansible SSH/sudo access on 2026-10-14 (`id -u` returned `0`). Provisioning and application operation remain unverified.
+```text
+apps/wordpress/       production Compose/Caddy/PHP, MU plugins, release metadata
+  overrides/resend/   one small corrected upstream file, license and provenance
+  recovery/           local-only recovery Compose/fixtures and count query
+apps/sniffy/          pinned Compose deployment
+playbooks/            existing host/VPN and separate application playbooks
+inventory/            shared host groups/settings
+secrets/              SOPS-encrypted VPN and production WordPress credentials
+examples/             nonsecret credential schemas
+```
+
+The one theme patch avoids vendoring three upstream files. Large upstream ZIPs,
+fonts, exact release/images and private data are preserved outside Git in
+**iCloud Drive / Binaries / Backups**, with checksums. No permanent migration or
+staging deployment directory/playbook, build framework or large vendored project.
+The current uncommitted tree also needs preservation until reviewed/committed.
+
+## Quick commands — applications
+
+Run on the Mac from this repository. These commands validate/check, not deploy:
+
+```bash
+export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
+ARTIFACTS="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Binaries/Backups/wordpress-production-20261015"
+ansible-playbook -i inventory/hosts.yml playbooks/wordpress-production.yml \
+  --limit apps-ovh -e "@$ARTIFACTS/production-vars.json" --check
+ansible-playbook -i inventory/hosts.yml playbooks/sniffy.yml --limit apps-ovh --check
+```
+
+Review and obtain deployment approval before repeating without `--check`.
+WordPress preparation does not start/restart services or import data; see operations.
+Application playbooks remain separate from `site.yml` and host provisioning.
 
 ## Quick commands — one server or all three
 
@@ -339,7 +378,7 @@ ssh bedrin@88.216.62.157 'systemctl is-enabled tailscaled; systemctl is-active t
 
 Expect `enabled`, `active`, an authenticated tailnet status and a `100.x.y.z` address. To stop Tailscale on either server, run `sudo systemctl disable --now tailscaled`; the package and login state remain for recovery.
 
-## 9. OVHcloud — provision before website staging
+## 9. OVHcloud — host provisioning
 
 Bootstrap `bedrin` using **section 1**, including GitHub key import, validated passwordless sudo and a second key-only SSH session. Keep the original `ubuntu` account available. Use the same Mac Ansible/SOPS setup from section 2; no separate bootstrap playbook or OVH inventory is needed.
 
@@ -372,7 +411,7 @@ ansible -i inventory/hosts.yml apps-ovh -b -m ansible.builtin.command -a 'id -u'
 ansible-playbook -i inventory/hosts.yml playbooks/ovh.yml --limit apps-ovh
 ```
 
-The playbook installs distribution Docker/Compose using the shared task and creates protected `/opt/bedrin-infra` and `/var/lib/bedrin-infra` directories. It installs no application and manages no firewall, SSH authentication, Docker daemon configuration or journald settings. Website staging remains a later approved milestone in [MIGRATION.md](MIGRATION.md).
+The playbook installs distribution Docker/Compose using the shared task and creates protected `/opt/bedrin-infra` and `/var/lib/bedrin-infra` directories. It installs no application and manages no firewall, SSH authentication, Docker daemon configuration or journald settings. Production applications are managed separately as described in [OPERATIONS.md](OPERATIONS.md).
 
 Every OVH application service must use the same Compose-level log limits as Netcup/Cherry when its deployment is added:
 
@@ -390,4 +429,4 @@ Verify with `sudo docker info`, `sudo docker compose version`, `free -h`, `df -h
 
 **Rollback, only when authorized:** retain installed Docker packages and application/data directories; provisioning has not restored data or deployed applications. Remove only empty directories created by this provisioning if they are no longer needed; do not purge Docker or delete data. Bootstrap recovery uses retained `ubuntu`/console access to correct the GitHub keys or sudoers entry; do not remove the administrator while it is the only working path.
 
-Local validation on 2026-10-14 passed for YAML/lint, shared-entry-point syntax and all/one-server host selection. The owner confirmed working Ansible SSH/sudo access separately. No live provisioning, package-update or restore test has been performed by the agent.
+Initial local validation on 2026-10-14 passed for YAML/lint, shared-entry-point syntax and all/one-server host selection. The owner confirmed successful OVH provisioning and a `changed=0` rerun. Subsequent approved application cutovers are complete; the current guides above supersede the initial preparation-only milestone.

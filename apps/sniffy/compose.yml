@@ -1,0 +1,41 @@
+---
+name: bedrin-sniffy
+services:
+  sniffy:
+    image: >-
+      sniffyio/sniffy-demo:3.1.14@sha256:1ef1d556a01c2ba217c9d6a453b578fd9dfa93ad8b1f1ab3af664a58a27b58ea
+    platform: linux/amd64
+    command:
+      - java
+      - -Xms64m
+      - -Xmx256m
+      - -XX:MaxMetaspaceSize=128m
+      - -jar
+      - spring-petclinic-1.5.1.jar
+      - --endpoints.enabled=false
+      - --spring.jmx.enabled=false
+      - --server.use-forward-headers=true
+    user: '65534:65534'
+    read_only: true
+    tmpfs: ['/tmp:rw,nosuid,nodev,size=64m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports: ['127.0.0.1:18085:8080']
+    networks: [demo]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --max-time, '5', 'http://127.0.0.1:8080/owners/find']
+      interval: 30s
+      timeout: 6s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+networks:
+  # Separate from all WordPress networks. Egress is needed by the fixed
+  # Wikipedia demonstration request; no credentials are supplied to this app.
+  demo: {}

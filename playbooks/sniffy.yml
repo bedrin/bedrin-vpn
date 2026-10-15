@@ -1,0 +1,61 @@
+---
+- name: Deploy the private Sniffy Demo without changing WordPress
+  hosts: ovh
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Require the existing OVH administrator and supported image architecture
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'apps-ovh'
+          - ansible_user == 'bedrin'
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['architecture'] == 'x86_64'
+
+    - name: Check existing Compose without modifying host packages
+      ansible.builtin.command: docker compose version
+      changed_when: false
+      check_mode: false
+
+  tasks:
+    - name: Create the Sniffy configuration directory
+      ansible.builtin.file:
+        path: /opt/bedrin-infra/sniffy
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Validate and install the loopback-only Sniffy Compose project
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../apps/sniffy/compose.yml"
+        dest: /opt/bedrin-infra/sniffy/compose.yml
+        owner: root
+        group: root
+        mode: '0600'
+        validate: docker compose --file %s config --quiet
+      notify: Apply Sniffy Compose changes
+
+    - name: Install the Sniffy reboot recovery unit
+      ansible.builtin.copy:
+        src: bedrin-sniffy.service
+        dest: /etc/systemd/system/bedrin-sniffy.service
+        owner: root
+        group: root
+        mode: '0644'
+      register: sniffy_unit
+
+    - name: Enable and start only Sniffy
+      ansible.builtin.systemd_service:
+        name: bedrin-sniffy.service
+        daemon_reload: "{{ sniffy_unit.changed }}"
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Apply Sniffy Compose changes
+      ansible.builtin.command:
+        argv: [docker, compose, up, -d, --wait, --wait-timeout, '180']
+        chdir: /opt/bedrin-infra/sniffy
+      changed_when: true

@@ -1,0 +1,43 @@
+--- a/wp-content/themes/yosemite-lite/js/script.js
++++ b/wp-content/themes/yosemite-lite/js/script.js
+@@ -6,7 +6,7 @@
+ 		$navBar = $('.navbar'),
+ 		clickEvent = 'ontouchstart' in window ? 'touchstart' : 'click',
+ 		nav_position = $('.header-content').offset().top,
+-		adminBar_height = $('#wpadminbar').height(),
++		adminBar_height = $('#wpadminbar').height() || 0,
+ 		nav_marginBot = parseInt($('.header-content').css('marginBottom'));
+ 
+ 	//Change the text in the author box
+--- a/wp-content/themes/yosemite-lite/style.css
++++ b/wp-content/themes/yosemite-lite/style.css
+@@ -4549,4 +4549,20 @@
+ 
+ .gallery-caption {
+ 	display: block;
++}
++
++/* Preserve this site's original MetaSlider spacing and hover controls. */
++body .metaslider .flexslider { margin: 0; }
++body .metaslider .flexslider .flex-control-nav {
++	bottom: -40px;
++	padding: 10px 0;
++	line-height: inherit;
+ }
++body .metaslider .flexslider .flex-direction-nav li a { opacity: 0; }
++body .metaslider .flexslider .flex-direction-nav .flex-prev { left: -50px; }
++body .metaslider .flexslider .flex-direction-nav .flex-next { right: -50px; }
++body .metaslider .flexslider:hover .flex-prev,
++body .metaslider .flexslider:focus-within .flex-prev { left: 5px; opacity: 0.8; }
++body .metaslider .flexslider:hover .flex-next,
++body .metaslider .flexslider:focus-within .flex-next { right: 5px; opacity: 0.8; }
++body .metaslider .flexslider .flex-direction-nav a:hover { opacity: 1; }
+--- a/wp-content/themes/yosemite-lite/functions.php
++++ b/wp-content/themes/yosemite-lite/functions.php
+@@ -226,3 +226,6 @@
+  */
+ require get_template_directory() . '/inc/dashboard/class-yosemite-dashboard.php';
+ $dashboard = new Yosemite_Dashboard;
++
++// Keep this legacy theme's original responsive image selection and crops.
++add_filter( 'wp_img_tag_add_auto_sizes', '__return_false' );

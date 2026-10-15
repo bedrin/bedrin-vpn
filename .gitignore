@@ -14,4 +14,5 @@ id_ed25519
 !/secrets/*.sops.yml
 /backups/
 *.sql
+!/apps/wordpress/recovery/counts.sql
 *.sql.gz
