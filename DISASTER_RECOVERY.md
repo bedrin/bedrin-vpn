@@ -1,10 +1,8 @@
 # Disaster recovery
 
-Current application source is `apps/wordpress/` and `apps/sniffy/`; operational
-policy and DigitalOcean retirement gates are in [OPERATIONS.md](OPERATIONS.md).
-All server restores, deployments, DNS changes and email tests require incident
-approval. Preserve surviving data first. Recovery rehearsals below used
-disposable local copies; current installation gates are in OPERATIONS.md.
+Preserve surviving data first; use an approved window and a disposable/new host.
+Never overwrite an unexpected database or immutable release ID. See [README](README.md)
+for bootstrap/VPNs and [OPERATIONS](OPERATIONS.md) for routine deployment.
 
 ## Recovery materials and limits
 
@@ -17,102 +15,103 @@ Use **iCloud Drive / Binaries / Backups**, locally:
 | `do-wordpress-20261014T165611Z` | Original encrypted SQL/full webroot/config/source images and manifests. Source uploads come from here; all original 2,042 uploads were unchanged at cutover. |
 | `wordpress-recovery-kit-20261014T223833Z` | Encrypted application assets, exact amd64 WordPress/PHP/MySQL/Caddy images, original repository snapshot and manifests |
 
-`apps/wordpress/release.yml` identifies accepted versions/archive hashes;
-`release-inputs.sha256` pins 74 build inputs (original theme, seven plugin ZIPs,
-fonts, WP-CLI, .htaccess, mount placeholder and MetaSlider cache). These are
-preserved encrypted outside Git rather than vendoring upstream projects. The
-small MU plugins/corrected Resend source and one theme patch live in the repo.
-Fonts also exist in both the accepted release and original independent kit.
-No application code depends solely on a disposable directory or Docker cache.
+`apps/wordpress/release.yml` pins accepted versions/archive hashes;
+`release-inputs.sha256` pins the 74 build inputs, including theme/plugin ZIPs,
+fonts, WP-CLI and cache. MU plugins, corrected Resend source and the theme patch
+are in Git. No required code relies solely on a temporary folder or Docker cache.
 
-The current data checkpoint reflects the accepted morning cutover/media repairs,
-not later live writes. Preserve newer OVH comments/posts/media before any rollback.
-Restore original 23 published posts + four drafts, three pages, 236 attachments,
-seven sliders and 3,594 pending comments for this checkpoint; production may now
-have more. The recovered GIF is not a Media Library attachment: restore it too.
+This checkpoint predates later live writes: preserve newer posts/comments/media.
+Expected: 23 published posts + four drafts, three pages, 236 attachments, seven
+sliders, 3,594 pending comments. Restore the recovered GIF too; it has no attachment record.
 
-The SOPS files are encrypted in the repository/current repository snapshot.
-Keep the **age identity separately**, not alongside ciphertext in plaintext:
-`$HOME/Library/Application Support/sops/age/keys.txt` (0600). Do not generate a
-replacement key. Independent key recovery and completed iCloud upload require
-owner confirmation; local checksum verification does not prove remote sync.
-Preserve SSH identities and provider/DNS/Apple/Resend account MFA recovery too.
-Private keys and plaintext secrets never belong in Git or on application servers.
+Keep SOPS ciphertext in Git/snapshots and the age identity **separately**:
+`$HOME/Library/Application Support/sops/age/keys.txt` (0600); do not replace it.
+Confirm remote iCloud sync and independent age/SSH/provider/DNS/Apple/Resend MFA
+recovery. Never put private keys/plaintext secrets in Git or application servers.
 
-No new backup system: OVH Automated Backup Standard remains the steady-state
-provider backup. Last owner-confirmed point: Oct 14 2026 23:15, before cutover.
-Confirm a successful post-cutover point manually. Provider retention/account
-availability and live-VM SQL consistency are not guarantees. The encrypted
-independent checkpoint is a separate recovery source, not continuous replication.
+OVH Automated Backup Standard is the only steady-state backup. Last confirmed
+point: Oct 14 2026 23:15, before cutover; confirm a successful newer point manually.
+Provider retention/access/live-VM SQL consistency are not guarantees; keep the independent checkpoint.
 
-## Rescue console recovery
+## Warpgate, network and access recovery
 
-Warpgate source is `apps/warpgate/compose.yml` plus `playbooks/warpgate.yml`
-and `playbooks/files/bedrin-{warpgate,ovh-network}.service`;
-`playbooks/templates/ovh-network.nft.j2` owns only the `inet bedrin_rescue` table
-(the existing name is retained for atomic replacement). The encryption key is
-in `secrets/warpgate.sops.yml`. Restore the guard before either Tailscale or
-Warpgate starts; its persistent file is `/opt/bedrin-infra/network/filter.nft`.
-The shared-guard handover passed Checkpoint 2A; the old loader is disabled/inactive.
-See OPERATIONS for its preserved rollback archive. Do not enable both old and new
-policy loaders at boot. Stopping Warpgate alone leaves Tailscale/guard running;
-shared-network teardown requires checking and stopping every consumer first,
-including any future AmneziaWG service.
-Checkpoint 2B validated OVH-only `stateful-filtering=false` with normal netfilter
-and the narrow tower TCP3389 grant. On fresh recovery keep stateful filtering
-enabled until the shared guard and isolation checks pass. To block new forwarded
-connections, use `sudo tailscale set --stateful-filtering=true`; this does not
-terminate existing conntracked sessions. Warpgate-only shutdown leaves the shared
-guard and Tailscale running, as documented in OPERATIONS.
-Docker never autostarts Warpgate; systemd requires and reloads the guard first.
-After approved recovery, keep native ports unpublished and validate the private
-tunnel/MFA before any public activation or startup enablement. Public Caddy
-integration was activated on 2026-10-16; Warpgate boot startup remains disabled.
-Fresh recovery must establish private authentication/targets first, then follow
-OPERATIONS public-mode flags and guard checks, recopy the public upstream
-certificate and attach only Caddy to the rescue proxy network. Do not restore
-forwarded-header trust without its host/forwarding access gates. Accepted session
-and RDP decisions are in `apps/warpgate/SECURITY.md` and must remain unchanged.
-No separate backup service is planned. Existing OVH protection may help, but
-complete loss of `/var/lib/bedrin-infra/warpgate` can require manual recreation
-of users, TOTP enrollment, target roles, host-key pins and target credentials.
-New SSH client keys must be reauthorized on targets; the encryption key alone
-cannot reconstruct lost SQLite state. Keep independent personal/provider access.
+Normal OVH inventory defaults to public mode. For an isolated reconstruction,
+load `inventory/group_vars/ovh.yml` explicitly with an external recovery inventory,
+then override `warpgate_public_enabled:false`, external host `localhost`, port
+`18445`. Keep Caddy on its base blog/demo configuration until MFA is verified.
 
-For surviving data, preserve it before repair; SQLite uses WAL, so do not copy
-only its main file while running. Any approved restore must pair data with its
-original encryption key. Never overwrite an existing key with a newly generated
-one. Do not copy the local PoC into production or recover by resetting targets.
-Official `recover-access` adds a password and resets the user's HTTP auth policy;
-in 0.29.2 it does not remove OTP credentials or override global MFA Require.
-Rehearse this on a disposable copy before activation. A lost-OTP incident may
-need privileged, isolated MFA-policy repair and fresh enrollment; never expose
-the public console with MFA relaxed. Full loss can instead use fresh setup and
-manual reconfiguration, with explicit incident approval. No restore is tested
-by private installation. See the activation gates and scoped rollback in OPERATIONS.md.
+```bash
+ansible-playbook -i "$DR/inventory.yml" playbooks/warpgate.yml --limit apps-ovh \
+  -e @inventory/group_vars/ovh.yml \
+  -e '{"warpgate_public_enabled":false,"warpgate_external_host":"localhost","warpgate_external_port":18445}'
+```
+
+1. Preparation creates the shared internal `bedrin-warpgate_proxy` independently
+   of either app; incompatible existing settings fail without replacement.
+   WordPress preparation also creates it and copies the public trust pin from
+   `apps/warpgate/upstream.crt`, without requiring Warpgate/data/health.
+2. Restore `/var/lib/bedrin-infra/warpgate` with its **original** SOPS encryption
+   key, or reinitialize manually after complete loss. Stop Warpgate before copying
+   SQLite/WAL; never restore only a live main DB file. Data is UID/GID 1000, 0700;
+   root-owned configuration/key files are root:1000, 0440. Keep old data separately.
+3. Before Tailscale/Warpgate: `sudo systemctl enable --now bedrin-ovh-network.service`.
+   Warpgate loads/checks it before every start, Docker restart stays `no`.
+   Never re-enable obsolete `bedrin-warpgate-filter`; boot enablement needs approval.
+4. Install Tailscale with `playbooks/tailscale.yml --limit apps-ovh` using the
+   recovery inventory. Authenticate manually with only `tag:rescue-console`, no
+   DNS/subnet-route acceptance, Tailscale SSH, advertised routes or exit node.
+   Keep `--stateful-filtering=true` and `--netfilter-mode=on` until guard/isolation
+   tests pass; then restore the accepted OVH-only `stateful-filtering=false`.
+   Preserve the narrow tower TCP3389 grant and other tailnet policy unchanged.
+
+For **empty data only**, after private preparation run official interactive setup
+in an OVH root shell; never run it over an existing database:
+
+```bash
+cd /opt/bedrin-infra/warpgate
+docker compose --env-file compose.env run --rm warpgate --config /data/initial-setup.yaml setup
+systemctl start bedrin-warpgate.service
+```
+
+Use the OPERATIONS private tunnel; choose your password/TOTP manually. Require
+global MFA and HTTP **Password AND OTP**, browser clients/login protection on,
+recordings off. Retain `apps/warpgate/SECURITY.md` decisions. Setup writes DB/TLS;
+the service uses managed `/etc/warpgate.yaml`, not setup YAML. Recreate admin-only
+targets/host pins and the dedicated SSH key/account via OPERATIONS. New keys need
+reauthorization; the encryption key alone cannot recreate users/OTP/target credentials.
+
+Before restoring public mode, independently verify any replacement TLS certificate
+and update **only its public certificate** in `apps/warpgate/upstream.crt` (SAN
+`warpgate.local`). Prepare public guard/config, reload guard, verify negative
+paths, then restart Warpgate. Reprepare WordPress with public integration and
+recreate only Caddy. Personal SSH/provider access must remain available throughout.
+
+For a forgotten password, use
+`docker compose --env-file compose.env exec warpgate warpgate recover-access`.
+It adds a password/resets HTTP policy: recheck Password AND OTP. It **does not
+bypass MFA or remove a lost OTP**. Without another admin, preserve data/keep public
+access off; isolated MFA repair is unrehearsed. Approved private reinitialization
+is the fallback. Lost personal SSH: use rescue/password-required sudo or OVH
+console/README bootstrap; independently verify replacement host keys.
 
 ## A. Provider restore
 
-1. Obtain incident approval; record restore-point timestamp and acceptable data
-   loss. Preserve newer data where possible. Arrange isolation/maintenance first:
-   restored Docker/systemd policies may immediately start public applications.
+1. Record restore timestamp/acceptable data loss. Preserve newer data; isolate
+   first, because restored Docker/systemd can immediately start public apps.
 2. In OVH's VPS Automated Backup panel, choose the reviewed point and Restoration.
    This overwrites the existing system. Review root-password/access choices;
    verify console/SSH identity afterward. Do not improvise raw MySQL repair flags.
 3. Mounting a backup copy can aid inspection, but inspect `lsblk -f` first and
    read OVH's reboot/unmount behavior before acting. Do not assume a device name.
-4. Verify release/config/data/network, MySQL crash recovery, certificate validity,
-   admin and content before reopening writes. Check the actual IP/DNS; don't
-   assume restore behavior has been tested. Shared Caddy must retain both apps.
+4. Verify release/data/network, MySQL recovery, certs, IP/DNS, admin and content
+   before reopening writes. Shared Caddy must retain both apps.
 
-A full provider restore remains untested. Prefer independent logical recovery
-if MySQL cannot recover normally. Do not transplant 5.7 data files into 8.4.
+Never transplant MySQL 5.7 data files into 8.4; use logical recovery.
 
 ## B. Recover the accepted modern checkpoint locally
 
-Run Bash from the repository on a Mac with Docker Desktop, existing CLI tools and
-restored age identity. Use **new private directories/projects**. Never use a live
-or accepted reference database. These commands decrypt sensitive data only locally:
+Run Bash from this repository on the Mac with Docker Desktop/age. Use **new
+private directories/projects**, never a live or accepted reference database:
 
 ```bash
 set +x
@@ -143,10 +142,7 @@ printf 'a6953e309aac88fe5772cdeea2c7f6674ca17f682f8f2545e3bc1e2ae42ab679  %s\n' 
 ```
 
 Keep old wp-config/secrets in the protected extraction; never deploy them.
-Reserve 10 GB free for source extraction, images and independent DB copies.
-Original/kit tests previously verified 5,337 files, all attachments and all 12
-application tables. The current release's 5,755 files were independently rebuilt
-and compared during consolidation; the local restore receipt is below.
+Reserve 10 GB free for extraction, images and independent DB copies.
 
 For native local replay, `apps/wordpress/recovery/compose.yml` retains the tested
 loopback-only PHP/DB/Caddy fixture and internal networks. `LOCAL_DIR` holds a
@@ -155,10 +151,9 @@ loopback-only PHP/DB/Caddy fixture and internal networks. `LOCAL_DIR` holds a
 wp-config with local URLs, fresh salts, `BEDRIN_STAGING=true`, Resend disabled,
 cron and automatic updates off. Use serialization-aware WP-CLI search-replace
 on this DB only, excluding GUIDs, before browsing. Never reuse production secrets.
-Mount code read-only and uploads/config separately for production-like checks.
-No default image is floating: set exact `MYSQL_IMAGE`/`WORDPRESS_IMAGE` from the
-production Compose or preserved image aliases, plus their actual platforms.
-Start DB alone, then import with an **explicit database argument**:
+Mount code read-only, uploads/config separately; set exact `MYSQL_IMAGE`/
+`WORDPRESS_IMAGE` and platforms from Compose or verified image aliases.
+Start only DB; import with an **explicit database argument**:
 
 ```bash
 # Set LOCAL_DIR, exact image variables and LOCAL_PORT; use a fresh project name.
@@ -169,19 +164,15 @@ cat "$DR/wordpress.sql" | docker --context desktop-linux compose -p wordpress-re
   'MYSQL_PWD="$(cat /run/secrets/db_root_password)" exec mysql -uroot --default-character-set=utf8mb4 wordpress'
 ```
 
-Do not start PHP before DB/media/config validation. The old DB-only
-`recovery/mysql57.compose.yml` remains solely for original 5.7 source recovery;
-its separate RECOVERY_DIR/root-secret contract is intentionally preserved.
-The old recovery kit's historical repository contains its matching original
-source-to-modern replay guide if all modern checkpoints are lost. Decrypt that
-repository into a separate tree; never overlay it on current production.
+Validate DB/media/config before PHP. `recovery/mysql57.compose.yml` is only for
+original 5.7 recovery, using its separate RECOVERY_DIR/root-secret contract.
+If all modern checkpoints are lost, the kit's historical repo contains the matching
+source-to-modern replay guide; decrypt separately, never over current production.
 
 ## C. Rebuild code independently
 
-Normal redeployment uses the accepted hash-verified archive, not a rebuild with
-the same release ID. For new code use a new ID/hash. Container/tar timestamps can
-change archive hashes despite identical files; compare contents/manifests.
-The procedure uses standard Docker/copy/unzip/patch/tar, no build framework:
+Redeploy the accepted archive; changed code needs a new ID/hash. Tar timestamps
+can change hashes despite identical files; compare contents/manifests:
 
 ```bash
 # DR and ARTIFACTS set above. INPUT is verified, immutable upstream material.
@@ -217,20 +208,17 @@ COPYFILE_DISABLE=1 tar --no-xattrs --no-acls -czf "$DR/rebuilt.tar.gz" -C "$RELE
 shasum -a 256 "$DR/rebuilt.tar.gz"
 ```
 
-Keep the source container/test artifacts for review; no prune is needed. The
-Resend override includes upstream license/provenance. The one theme patch is
-smaller than vendoring upstream files. The old content-repair patch is historical:
-current HTML is in the encrypted SQL, with before/after material in the historical
-repository archive. Do not replay old post bodies over newer editorial changes.
+Resend's override includes license/provenance; keep the theme patch. Current
+content repairs are in encrypted SQL. Never replay historical post bodies over
+newer editorial changes. Preserve source containers/artifacts; no prune is needed.
 
 ## D. Fresh production host — approved incident only
 
-1. Use Ubuntu 26.04 amd64, restore owner account/MFA access, verify SSH host key
-   through the provider console. Follow README's same `bedrin`/GitHub-key bootstrap;
-   retain the initial recovery account until independent SSH/sudo succeeds.
+1. Use Ubuntu 26.04 amd64 and README's `bedrin`/GitHub-key bootstrap; verify the
+   host key through OVH console. Keep initial access until independent SSH/sudo works.
 2. Create a **recovery-only inventory** using group `ovh`, host `apps-ovh`, and
    the replacement IP. Never run recovery through the repository's all-host command.
-   Reuse `playbooks/ovh.yml` and shared Docker task; no unsupported repo workaround.
+   Reuse `playbooks/ovh.yml` and its shared Docker task.
 
    ```bash
    RECOVERY_IP=REPLACE_WITH_NEW_HOST
@@ -250,9 +238,8 @@ repository archive. Do not replay old post bodies over newer editorial changes.
    ansible-playbook -i "$DR/inventory.yml" playbooks/ovh.yml --limit apps-ovh -e @inventory/group_vars/all.yml
    ```
 
-3. Restore production SOPS from this repo/current encrypted snapshot. Reuse its
-   known credentials for a fresh initialized DB, or separately approve new secrets
-   after compromise. Never replace password files under an existing live DB.
+3. Restore SOPS from Git/current snapshot; reuse known credentials only for a new
+   DB. Rotation after compromise is separate; never replace a live DB's password files.
 4. Restore Sniffy with `playbooks/sniffy.yml` against that recovery inventory
    first. If its registry image is unavailable, WordPress needs only the empty
    external network, created once before Caddy:
@@ -266,17 +253,18 @@ repository archive. Do not replay old post bodies over newer editorial changes.
    Registry availability remains a Sniffy recovery dependency; no valuable DB to copy.
 5. Generate nonsecret release vars with the **local archive's current path**,
    accepted ID/hash from release.yml, owned ACME email, and initially
-   `wordpress_resend_enabled:false`, `wordpress_cron_enabled:false`. Use
+   `wordpress_resend_enabled:false`, `wordpress_cron_enabled:false`, and explicitly
+   `warpgate_public_enabled:false` until private Warpgate MFA recovery is complete. Use
    `wordpress_offline_images:true` only with the verified preserved aliases
    (WordPress/MySQL/Caddy); the playbook then writes `pull_policy: never` overrides.
    Prepare via `playbooks/wordpress-production.yml` using the recovery inventory.
 
    ```bash
    jq --arg archive "$ARTIFACTS/wordpress-20261015-media02.tar.gz" \
-     '.wordpress_release_archive=$archive | .wordpress_resend_enabled=false | .wordpress_cron_enabled=false' \
+     '.wordpress_release_archive=$archive | .wordpress_resend_enabled=false | .wordpress_cron_enabled=false | .warpgate_public_enabled=false' \
      "$ARTIFACTS/production-vars.json" > "$DR/production-vars.json"
    ansible-playbook -i "$DR/inventory.yml" playbooks/wordpress-production.yml \
-     --limit apps-ovh -e "@$DR/production-vars.json"
+     --limit apps-ovh -e @inventory/group_vars/ovh.yml -e "@$DR/production-vars.json"
    ```
 
 6. Start **DB only**, restore into the new empty `wordpress` schema and copy
@@ -294,7 +282,7 @@ repository archive. Do not replay old post bodies over newer editorial changes.
    ```
 
    Run native SQL `CHECK TABLE` on all application tables (the pinned 8.4 image
-   does not include the `mysqlcheck` executable), SELECT-only `recovery/counts.sql`, all upload
+   does not include the `mysqlcheck` executable), SELECT-only `apps/wordpress/recovery/counts.sql`, all upload
    hashes/attachment paths, GIF digest, release manifest and PHP logs must pass.
    Do not drop an unexpected existing schema or import MySQL system users/files.
 7. Obtain explicit public-service/DNS approval. Stock Caddy requires public 80/443
@@ -304,17 +292,19 @@ repository archive. Do not replay old post bodies over newer editorial changes.
 8. Enable approved mail/visitor cron through normal preparation + WordPress-only
    recreation, verify owner admin/edit/media/slider/mobile behavior. Reset/test mail
    only to the approved owner's mailbox, never Olga. Preserve any newer writes.
+   Recover Warpgate using its section above. After private acceptance, discard
+   private overrides and prepare the normal public configuration. WordPress
+   preparation creates the shared rescue bridge even if Warpgate is still stopped;
+   only the console route returns 502 until it starts. Never keep temporary private
+   recovery vars in the normal production command.
 
-Keep Caddy certificate storage when recovering it. Public rollback is not just
-old DNS after new writes: preserve/reconcile data through a compatible schema.
-No provider/fresh-VPS restore is claimed by local testing.
+Keep Caddy certificate storage. DNS rollback alone discards newer writes;
+preserve/reconcile them through a compatible schema.
 
 ## E. Approved manual backup and remaining legacy archives
 
-No added service/timer/software. For future major maintenance, agree a brief
-WordPress write freeze, keep MySQL running, capture logical SQL and uploads to
-encrypted off-server files, then resume WordPress promptly. Example reference
-only; choose the host explicitly and obtain operational approval first:
+For approved maintenance, freeze WordPress writes, keep MySQL running, stream
+encrypted SQL/uploads off-server and resume WordPress promptly. Choose the host explicitly:
 
 ```bash
 set +x
@@ -349,19 +339,33 @@ all nonempty unidentified historical volumes and relevant root/home/system
 configuration. Handle keys/Docker credentials/env files only in encrypted archives.
 Agree SQLite/Redis/mail consistency/quiescence with approval; an online tar alone
 is insufficient. Verify SQLite integrity/representative recovery and independent
-copy before deletion. No legacy archive was created by this cleanup.
+copy before deletion. DigitalOcean retirement is managed separately by the owner.
 
-## Validation receipt and rollback
+## Recovery limits and configuration rollback
 
-Historical source-version restore verified 12 tables, 5,337 files and all 236
-attachment originals. Standard tools independently rebuilt all 5,755 accepted
-release files during this consolidation. Local functional/visual results and
-remaining limits are recorded in OPERATIONS.md after the test run.
-The new encrypted production artifact directory carries hashes/current source;
-iCloud remote upload, separate age/SSH/MFA recovery and a recent OVH provider
-restore point still require owner verification.
+Verify 12 tables, 236 attachments, 2,042 original uploads, recovered GIF and 5,755
+release files. Provider/fresh-VPS/lost-OTP repair remains unrehearsed; confirm
+iCloud sync, independent key/MFA recovery and a recent OVH restore point.
 
-The pre-cleanup tree is `historical-repository.tar.gz.age` in that same artifact
-directory. Decrypt/extract into a separate private folder for historical procedures
-or local rollback; do not overlay newer work or reset Git. Existing Docker data,
-accepted baselines, live deployments and encrypted original backups were preserved.
+Configuration rollback archive on OVH:
+`/var/lib/bedrin-infra/rollback/warpgate-public-20261016/configuration.tar`, paired
+with `SHA256SUMS`. A verified copy is under the Mac's
+`~/Library/Application Support/bedrin-infra/warpgate-public-20261016/`.
+It contains pre-public config, not application data. In an approved root shell:
+
+```bash
+cd /var/lib/bedrin-infra/rollback/warpgate-public-20261016
+sha256sum -c SHA256SUMS
+tar -C / -xpf configuration.tar opt/bedrin-infra/wordpress-production/production.env opt/bedrin-infra/wordpress-production/Caddyfile opt/bedrin-infra/wordpress-production/compose.yml
+docker compose --project-directory /opt/bedrin-infra/wordpress-production --env-file /opt/bedrin-infra/wordpress-production/production.env up -d --no-deps --pull never caddy
+# Verify blog/demo HTTPS. Then remove forwarded-header trust before relaxing OUTPUT.
+tar -C / -xpf configuration.tar opt/bedrin-infra/warpgate/warpgate.yaml
+systemctl restart bedrin-warpgate.service
+# Verify private HTTPS/trust off first.
+tar -C / -xpf configuration.tar opt/bedrin-infra/network/filter.nft
+systemctl reload bedrin-ovh-network.service
+```
+
+Older procedures are preserved in `historical-repository.tar.gz.age` in the
+production artifact directory. Decrypt into a **separate** private tree; never
+overlay it on current production or reset newer Git work/data.

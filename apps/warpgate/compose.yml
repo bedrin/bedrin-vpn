@@ -1,5 +1,5 @@
 ---
-# Private deployment only. No host ports; public Caddy integration is separate.
+# No host ports. The existing public Caddy uses the shared external proxy bridge.
 name: bedrin-warpgate
 services:
   warpgate:
@@ -69,16 +69,10 @@ secrets:
   encryption_key:
     file: /opt/bedrin-infra/warpgate/encryption-key
 networks:
-  # Only Warpgate and, after approval, existing Caddy may join this bridge.
+  # Provisioned by Ansible for both projects; stopping either must not remove it.
   proxy:
-    internal: true
-    enable_ipv6: false
-    driver_opts:
-      com.docker.network.bridge.name: br-rescue-proxy
-    ipam:
-      config:
-        - subnet: ${WARPGATE_PROXY_SUBNET:-172.30.254.0/29}
-          gateway: ${WARPGATE_PROXY_GATEWAY:-172.30.254.1}
+    external: true
+    name: bedrin-warpgate_proxy
   # Host routing/NAT, not a separate Tailscale identity. See OPERATIONS.md.
   egress:
     enable_ipv6: false

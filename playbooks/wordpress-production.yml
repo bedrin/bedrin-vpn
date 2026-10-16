@@ -11,7 +11,6 @@
     wordpress_data_dir: /var/lib/bedrin-infra/wordpress-production
     wordpress_cron_enabled: false
     wordpress_offline_images: false
-    warpgate_public_enabled: false
     wordpress_release_dir: >-
       {{ wordpress_deploy_dir }}/releases/{{ wordpress_release_id }}
     wordpress_compose_files: >-
@@ -29,6 +28,7 @@
           - ansible_facts['distribution'] == 'Ubuntu'
           - ansible_facts['distribution_version'] == '26.04'
           - ansible_facts['architecture'] == 'x86_64'
+          - warpgate_public_enabled is defined
           - wordpress_release_id | default('') is match('^[a-zA-Z0-9][a-zA-Z0-9._-]+$')
           - wordpress_release_sha256 | default('') is match('^[a-f0-9]{64}$')
           - wordpress_release_archive | default('') | length > 0
@@ -83,6 +83,10 @@
       check_mode: false
 
   tasks:
+    - name: Ensure Caddy's rescue network exists without starting Warpgate
+      ansible.builtin.import_tasks: tasks/ovh-proxy-network.yml
+      when: warpgate_public_enabled | bool
+
     - name: Create private application and release directories
       ansible.builtin.file:
         path: "{{ item }}"
@@ -232,14 +236,9 @@
     - name: Prepare the approved rescue proxy assets without activating Caddy
       when: warpgate_public_enabled | bool
       block:
-        - name: Read only Warpgate's public certificate for upstream trust
-          ansible.builtin.slurp:
-            src: /var/lib/bedrin-infra/warpgate/tls.certificate.pem
-          register: wordpress_warpgate_certificate
-
         - name: Install the public upstream certificate without its private key
           ansible.builtin.copy:
-            content: "{{ wordpress_warpgate_certificate.content | b64decode }}"
+            src: "{{ playbook_dir }}/../apps/warpgate/upstream.crt"
             dest: "{{ wordpress_deploy_dir }}/warpgate.crt"
             owner: root
             group: root

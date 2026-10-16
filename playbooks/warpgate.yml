@@ -1,6 +1,6 @@
 ---
 # Explicit file preparation; activation and interactive setup remain separate.
-- name: Prepare private Warpgate and the shared OVH network guard
+- name: Prepare Warpgate and the shared OVH network guard
   hosts: ovh
   become: true
   gather_facts: true
@@ -8,17 +8,10 @@
   vars:
     warpgate_deploy_dir: /opt/bedrin-infra/warpgate
     warpgate_data_dir: /var/lib/bedrin-infra/warpgate
-    # Phase B allocation: keep Compose and host filtering on the same addresses.
-    warpgate_proxy_subnet: 172.30.254.0/29
-    warpgate_proxy_ip: 172.30.254.2
-    warpgate_proxy_gateway: 172.30.254.1
+    # Keep Compose and host filtering on the same addresses.
     warpgate_egress_subnet: 172.30.254.8/29
     warpgate_egress_ip: 172.30.254.10
     warpgate_egress_gateway: 172.30.254.9
-    warpgate_external_host: localhost
-    warpgate_external_port: 18445
-    # Activation-only: enables forwarded identity plus its host access gate.
-    warpgate_public_enabled: false
 
   pre_tasks:
     - name: Require the existing OVH administrator and tested platform
@@ -29,6 +22,9 @@
           - ansible_facts['distribution'] == 'Ubuntu'
           - ansible_facts['distribution_version'] == '26.04'
           - ansible_facts['architecture'] == 'x86_64'
+          - warpgate_public_enabled is defined
+          - warpgate_external_host is defined
+          - warpgate_external_port is defined
       tags: [always]
 
     - name: Require the approved public identity when preparing proxy trust
@@ -58,6 +54,9 @@
       no_log: true
 
   tasks:
+    - name: Ensure the shared proxy network exists independently of Warpgate
+      ansible.builtin.import_tasks: tasks/ovh-proxy-network.yml
+
     - name: Create the root-only deployment directory
       ansible.builtin.file:
         path: "{{ warpgate_deploy_dir }}"
@@ -130,7 +129,7 @@
             certificate: /data/tls.certificate.pem
             key: /data/tls.key.pem
             proxy_protocol: false
-            # Off until Caddy-only filtering and spoofing tests pass.
+            # Public mode requires the matching host/forwarding access gates.
             trust_x_forwarded_headers: {{ warpgate_public_enabled | lower }}
             session_max_age: 15m
             cookie_max_age: 1h

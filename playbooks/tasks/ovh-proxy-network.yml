@@ -1,0 +1,46 @@
+---
+- name: Inspect the shared rescue proxy network without changing it
+  ansible.builtin.command:
+    argv: [docker, network, inspect, bedrin-warpgate_proxy]
+  register: ovh_proxy_network
+  changed_when: false
+  failed_when: ovh_proxy_network.rc not in [0, 1]
+  check_mode: false
+
+- name: Refuse to replace a shared network with unexpected settings
+  ansible.builtin.assert:
+    that:
+      - (ovh_proxy_network.stdout | from_json)[0].Driver == 'bridge'
+      - (ovh_proxy_network.stdout | from_json)[0].Internal
+      - not (ovh_proxy_network.stdout | from_json)[0].EnableIPv6
+      - >-
+        (ovh_proxy_network.stdout | from_json)[0].Options['com.docker.network.bridge.name']
+        == 'br-rescue-proxy'
+      - (ovh_proxy_network.stdout | from_json)[0].IPAM.Config | length == 1
+      - (ovh_proxy_network.stdout | from_json)[0].IPAM.Config[0].Subnet == warpgate_proxy_subnet
+      - (ovh_proxy_network.stdout | from_json)[0].IPAM.Config[0].Gateway == warpgate_proxy_gateway
+    fail_msg: Inspect this existing network; never recreate a shared live bridge automatically.
+  when: ovh_proxy_network.rc == 0
+
+- name: Create the shared proxy bridge before either Compose project needs it
+  ansible.builtin.command:
+    argv:
+      - docker
+      - network
+      - create
+      - --driver=bridge
+      - --internal
+      - --ipv6=false
+      - "--subnet={{ warpgate_proxy_subnet }}"
+      - "--gateway={{ warpgate_proxy_gateway }}"
+      - --opt=com.docker.network.bridge.name=br-rescue-proxy
+      - --label=bedrin-infra.shared=rescue-proxy
+      - bedrin-warpgate_proxy
+  when: ovh_proxy_network.rc != 0
+  changed_when: true
+
+- name: Report the missing shared bridge during a dry run
+  ansible.builtin.debug:
+    msg: Applying this playbook will create bedrin-warpgate_proxy before Caddy or Warpgate starts.
+  when: ansible_check_mode and ovh_proxy_network.rc != 0
+  changed_when: true

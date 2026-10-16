@@ -6,10 +6,9 @@ bootstrap, inventory and Docker tasks; independent VPN/application deployments.
 - Netcup `159.195.124.38`: REALITY VPN. Cherry `88.216.62.157`: HTTPS VPN.
   Existing deployments and guides below are unchanged.
 - OVH `57.131.201.160` (`apps-ovh`): production WordPress/MySQL, Sniffy and one
-  shared public Caddy. Private staging is stopped/disabled; its data is preserved.
+  shared public Caddy, plus Warpgate with host Tailscale and a shared nftables guard.
 - [OPERATIONS.md](OPERATIONS.md): application commands, release/plugin policy,
-  staging receipt and still-blocked DigitalOcean retirement. Preserve DO's
-  **sniffy-static-website** App Platform app, DNS zones and account.
+  networking, service control and rollback.
 - [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md): verified artifacts, reproducible
   release build, logical recovery and backup procedures. No extra backup service.
 
@@ -29,7 +28,6 @@ The one theme patch avoids vendoring three upstream files. Large upstream ZIPs,
 fonts, exact release/images and private data are preserved outside Git in
 **iCloud Drive / Binaries / Backups**, with checksums. No permanent migration or
 staging deployment directory/playbook, build framework or large vendored project.
-The current uncommitted tree also needs preservation until reviewed/committed.
 
 ## Quick commands — applications
 
@@ -39,8 +37,8 @@ Run on the Mac from this repository. These commands validate/check, not deploy:
 export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
 ARTIFACTS="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Binaries/Backups/wordpress-production-20261015"
 ansible-playbook -i inventory/hosts.yml playbooks/wordpress-production.yml \
-  --limit apps-ovh -e "@$ARTIFACTS/production-vars.json" \
-  -e '{"warpgate_public_enabled":true}' --check
+  --limit apps-ovh -e "@$ARTIFACTS/production-vars.json" --check
+ansible-playbook -i inventory/hosts.yml playbooks/warpgate.yml --limit apps-ovh --check
 ansible-playbook -i inventory/hosts.yml playbooks/sniffy.yml --limit apps-ovh --check
 ```
 
@@ -55,10 +53,9 @@ ansible-playbook -i inventory/hosts.yml playbooks/warpgate.yml --syntax-check
 docker compose -f apps/warpgate/compose.yml config --quiet
 ```
 
-Its playbook prepares files only and is not part of `site.yml`. Even `--check`
-against OVH contacts the server and needs approval. See OPERATIONS for manual
-setup, public-mode preparation flags, filter/systemd startup ordering and rollback.
-WordPress preparation does not start/restart services or import data; see operations.
+OVH public defaults live in `inventory/group_vars/ovh.yml`; private recovery is
+explicit opt-in. WordPress/Warpgate prepare files/networks without restarting apps
+or importing data; Sniffy applies its own changes. Check mode contacts OVH.
 Application playbooks remain separate from `site.yml` and host provisioning.
 
 ## Quick commands — one server or all three

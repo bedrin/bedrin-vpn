@@ -1,6 +1,6 @@
 # Accepted security decisions
 
-Owner-approved on 2026-10-16; retain these settings unchanged.
+Retain these owner-approved settings unchanged.
 
 - **Sessions:** tested 15-minute idle expiry, one-hour cookie age and no extra
   absolute reauthentication limit. Active WebSockets can keep a session alive;
@@ -13,4 +13,13 @@ Owner-approved on 2026-10-16; retain these settings unchanged.
   Compromise of that trusted path/endpoint can expose the RDP credentials/session.
   This exception applies only to this RDP target, not Caddy's Warpgate upstream.
 
-No CA, Windows changes or further timeout/certificate work is required.
+- **SSH:** separate Warpgate-managed Ed25519 key and `rescue` user; source-restricted
+  key-only SSH, no forwarding or Docker membership, sudo requires the owner's
+  independently chosen Unix password. Personal `bedrin` access is separate.
+- **Network boundary:** containers share OVH's Tailscale identity. The host guard,
+  restricted bridge membership and narrow grants enforce service-specific access;
+  root/Docker administrators remain trusted. Public Caddy uses verified upstream
+  TLS. Never enable forwarded-header trust/public access without the guard:
+  bypassing Caddy could spoof client IPs and bypass per-IP login protection.
+- **Recording:** disabled, including for privileged terminal input. Login requires
+  password + mandatory TOTP; target permissions remain admin-only.
