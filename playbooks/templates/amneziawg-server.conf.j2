@@ -1,0 +1,31 @@
+[Interface]
+PrivateKey = {{ amneziawg_server_private_key }}
+ListenPort = 585
+Jc = 4
+Jmin = 10
+Jmax = 50
+S1 = 12
+S2 = 12
+S3 = 12
+S4 = 12
+H1 = 1
+H2 = 2
+H3 = 3
+H4 = 4
+HeaderProtectionKey = {{ amneziawg_header_protection_key }}
+ContentPaddingAddition = 10-100
+RekeyAfterTime = 120-140
+RekeyTimeout = 4-6
+RejectAfterTime = 170-190
+KeepaliveTimeout = 10-15
+MaxHandshakeAttempts = 15-20
+RandomTrailers = on
+DisableCookies = on
+{% for peer in amneziawg_clients %}
+
+# {{ peer.name }}
+[Peer]
+PublicKey = {{ peer.public_key }}
+PresharedKey = {{ peer.preshared_key }}
+AllowedIPs = {{ peer.address }}/32, fd7c:203:60::{{ peer.address.split('.')[-1] }}/128
+{% endfor %}

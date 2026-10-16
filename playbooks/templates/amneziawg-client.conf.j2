@@ -1,0 +1,32 @@
+[Interface]
+PrivateKey = {{ item.private_key }}
+Address = {{ item.address }}/32, fd7c:203:60::{{ item.address.split('.')[-1] }}/128
+DNS = 1.1.1.1, 1.0.0.1
+MTU = 1200
+Jc = 4
+Jmin = 10
+Jmax = 50
+S1 = 12
+S2 = 12
+S3 = 12
+S4 = 12
+H1 = 1
+H2 = 2
+H3 = 3
+H4 = 4
+HeaderProtectionKey = {{ amneziawg_header_protection_key }}
+ContentPaddingAddition = 10-100
+RekeyAfterTime = 120-140
+RekeyTimeout = 4-6
+RejectAfterTime = 170-190
+KeepaliveTimeout = 10-15
+MaxHandshakeAttempts = 15-20
+RandomTrailers = on
+DisableCookies = on
+
+[Peer]
+PublicKey = {{ amneziawg_server_public_key }}
+PresharedKey = {{ item.preshared_key }}
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = 57.131.201.160:585
+PersistentKeepalive = 20-25

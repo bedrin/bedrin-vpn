@@ -10,7 +10,6 @@
     warpgate_data_dir: /var/lib/bedrin-infra/warpgate
     # Keep Compose and host filtering on the same addresses.
     warpgate_egress_subnet: 172.30.254.8/29
-    warpgate_egress_ip: 172.30.254.10
     warpgate_egress_gateway: 172.30.254.9
 
   pre_tasks:

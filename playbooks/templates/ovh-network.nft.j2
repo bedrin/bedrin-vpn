@@ -1,4 +1,4 @@
-# Shared OVH host guard; only validated Warpgate permissions exist today.
+# Shared OVH host guard. AWG preparation does not apply this policy.
 # Keep the existing table name so deployment atomically replaces the live guard.
 # Never flush Docker/Tailscale/global rules or change their policies.
 add table inet bedrin_rescue
@@ -13,6 +13,8 @@ table inet bedrin_rescue {
         iifname "br-rescue-proxy" ip saddr {{ warpgate_proxy_ip }} ip daddr {{ warpgate_proxy_gateway }} tcp dport 22 ct state new counter return
         iifname "br-rescue-proxy" counter drop
         iifname "br-rescue-out" counter drop
+        # No AWG access to host services, including its bridge/tailnet/public IPs.
+        iifname "br-awg-out" counter drop
         # Other Docker bridges cannot use services on the host's tailnet IPs.
         iifname "br-*" ip daddr 100.64.0.0/10 counter drop
         iifname "docker0" ip daddr 100.64.0.0/10 counter drop
@@ -22,6 +24,10 @@ table inet bedrin_rescue {
 
     chain forward {
         type filter hook forward priority -10; policy accept;
+        # Classify AWG before the general tailnet reply exception. The client
+        # subnet is already SNATed inside the container; match bridge AND .18.
+        iifname "br-awg-out" goto amneziawg
+        oifname "br-awg-out" goto amneziawg
         # Preserve replies to incoming tailnet connections (e.g. public Caddy).
         # Do NOT broadly allow original-direction ESTABLISHED traffic.
         oifname "tailscale0" ct direction reply ct state established,related counter return
@@ -42,6 +48,30 @@ table inet bedrin_rescue {
         iifname "br-rescue-out" counter drop
         oifname "br-rescue-out" counter drop
         iifname "br-rescue-proxy" counter drop
+    }
+
+    chain amneziawg {
+        meta nfproto ipv6 counter drop
+        iifname "br-awg-out" ip saddr != {{ amneziawg_ip }} counter drop
+        oifname "br-awg-out" ip daddr != {{ amneziawg_ip }} counter drop
+
+        # Replies to permitted AWG-originated flows, including related ICMP.
+        iifname { "ens3", "tailscale0" } oifname "br-awg-out" ip daddr {{ amneziawg_ip }} ct direction reply ct state established,related counter return
+        # Inert without a Docker published port; activation is separately approved.
+        iifname "ens3" oifname "br-awg-out" ip daddr {{ amneziawg_ip }} udp dport 585 ct status dnat ct original ip daddr 57.131.201.160 ct original proto-dst 585 ct state new,established counter return
+
+        # Only these services may leave AWG for the existing host Tailscale node.
+        iifname "br-awg-out" ip saddr {{ amneziawg_ip }} oifname "tailscale0" ip daddr 100.78.42.51 tcp dport 3389 ct state new,established counter return
+        iifname "br-awg-out" ip saddr {{ amneziawg_ip }} oifname "tailscale0" ip daddr 100.93.14.16 tcp dport 32000 ct state new,established counter return
+        iifname "br-awg-out" ip saddr {{ amneziawg_ip }} oifname "tailscale0" ip daddr 192.168.2.132 tcp dport { 80, 443 } ct state new,established counter return
+        iifname "br-awg-out" ip saddr {{ amneziawg_ip }} oifname "tailscale0" ip daddr 192.168.2.132 meta l4proto udp ct state new,established counter return
+        iifname "br-awg-out" ip saddr {{ amneziawg_ip }} oifname "tailscale0" ip daddr { 100.78.42.51, 100.93.14.16, 192.168.2.132 } ip protocol icmp ct state related counter return
+
+        # Also fail closed if a home route disappears: never send private/home
+        # traffic through ens3, nor reach any Docker application network.
+        iifname "br-awg-out" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } counter drop
+        iifname "br-awg-out" ip saddr {{ amneziawg_ip }} oifname "ens3" ct state new,established,related counter return
+        counter drop
     }
 {% if warpgate_public_enabled | default(false) | bool %}
 

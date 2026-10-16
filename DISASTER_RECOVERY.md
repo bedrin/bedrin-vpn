@@ -6,6 +6,19 @@ for bootstrap/VPNs and [OPERATIONS](OPERATIONS.md) for routine deployment.
 
 ## Recovery materials and limits
 
+AmneziaWG is prepared locally only, with no approved deployment or public port.
+Its recovery inputs are `secrets/amneziawg.sops.yml`, the separate existing age
+identity, Compose/templates and the shared guard. Preserve original server,
+header-protection and device keys; an interface has no persistent runtime state.
+After recovery approval, use `playbooks/amneziawg.yml` against the recovery
+inventory to recreate its dedicated bridge, root-only config and unstarted unit.
+Do not enable it before the shared guard's AWG chain and scoped tailnet grants/
+JetKVM route are verified. The base Compose still publishes no UDP port.
+Export client profiles locally with `--tags profiles`; changing server/header
+keys requires redistributing profiles. Roll back by stopping only AWG before
+restoring the shared policy; keep Warpgate/Tailscale protection in place. See
+the short AmneziaWG section in OPERATIONS for activation gates and revocation.
+
 Use **iCloud Drive / Binaries / Backups**, locally:
 `$HOME/Library/Mobile Documents/com~apple~CloudDocs/Binaries/Backups`.
 

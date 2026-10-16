@@ -7,3 +7,8 @@ warpgate_external_port: 443
 warpgate_proxy_subnet: 172.30.254.0/29
 warpgate_proxy_gateway: 172.30.254.1
 warpgate_proxy_ip: 172.30.254.2
+warpgate_egress_ip: 172.30.254.10
+# Separate AWG bridge: the host sees this address after container-side SNAT.
+amneziawg_subnet: 172.30.254.16/29
+amneziawg_gateway: 172.30.254.17
+amneziawg_ip: 172.30.254.18

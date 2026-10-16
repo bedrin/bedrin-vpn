@@ -1,0 +1,25 @@
+[Unit]
+Description=AmneziaWG userspace VPN (Docker Compose)
+Requires=docker.service bedrin-ovh-network.service
+After=docker.service bedrin-ovh-network.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/bedrin-infra/amneziawg
+# Load the shared policy before Docker can start this container. An old guard
+# without the AWG chain must fail startup; never replace unrelated rules.
+ExecStartPre=/usr/sbin/nft --file /opt/bedrin-infra/network/filter.nft
+ExecStartPre=/usr/sbin/nft list chain inet bedrin_rescue amneziawg
+ExecStartPre=/usr/bin/docker compose --env-file compose.env config --quiet
+ExecStart=/usr/bin/docker compose --env-file compose.env up --no-color --abort-on-container-exit --exit-code-from amneziawg
+ExecStop=/usr/bin/docker compose --env-file compose.env stop
+Restart=always
+RestartSec=5s
+TimeoutStartSec=180
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

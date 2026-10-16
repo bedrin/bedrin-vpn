@@ -4,6 +4,89 @@ Run live commands only in an approved maintenance window. Use
 [README](README.md) for host bootstrap/VPNs and [disaster recovery](DISASTER_RECOVERY.md)
 for data restoration. Never prune Docker volumes or overwrite initialized secrets.
 
+## AmneziaWG preparation (not deployed)
+
+`playbooks/amneziawg.yml` prepares files, the dedicated bridge and unit definitions
+without enabling/starting services, loading the guard or changing Tailscale. It is
+not in `site.yml`. Do not run it against OVH, even with `--check`, without separate
+preparation approval. Existing consumers load the shared filter on their next
+start too; coordinate its reviewed preparation with the Warpgate procedure.
+
+The pinned amd64 image bundles `awg v3.1.20260812`; its old daemon banner is not
+protocol evidence. The tested startup explicitly runs `amneziawg-go -f`, waits
+for UAPI, applies `awg setconf` with `awg-quick strip`, sets IPv4/MTU/NAT, and waits
+for the daemon. Do not use `awg-quick up` (kernel selection). Root has only
+`NET_ADMIN` and `/dev/net/tun`; `/run` and `/tmp` are writable. Persistent config:
+`/opt/bedrin-infra/amneziawg/awg0.conf`, root:root 0600. Docker restart is `no`;
+systemd loads/checks the shared guard's AWG chain before Compose. Health checks
+indicate readiness, not network acceptance.
+
+Bridge `br-awg-out` is `172.30.254.16/29`, gateway `.17`, container `.18`.
+Clients `10.203.60.2–254` use server `.1`. Container MASQUERADE changes client
+sources to `.18` before the host guard; Docker then changes them to OVH's public
+or Tailscale address. The guard permits public IPv4 via `ens3`, tower TCP3389,
+Plex TCP32000, and JetKVM TCP80/443 plus UDP to that single destination. It denies
+other home/tailnet/Docker/host access and IPv6. Conntracked replies/related ICMP
+are retained. UDP `57.131.201.160:585` is **not published**: activation requires a
+separately reviewed Compose change, policy verification and approval.
+
+Future tailnet changes: retain the existing rescue-console tower grant; add two
+separate grants with source `100.89.227.22/32`: destination `100.93.14.16` with
+`tcp:32000`, and destination `192.168.2.132` with `tcp:80`, `tcp:443`, `udp:*`.
+Keep OVH's identity/netfilter/stateful-filtering settings. Verify ASUS's approved
+JetKVM `/32` advertisement before separately approving `tailscale set
+--accept-routes=true`. Acceptance also imports other available routes, including
+the documented Windows `192.168.2.227/32`; the guard must continue to deny them.
+Do not select an exit node or add a VPN-entry tag, whole-LAN grant or Plex SSH.
+
+Initial SOPS peers follow the existing device labels: `iphone` (`.2`) and
+`android` (`.3`), with independent keys and per-peer PSKs. Export ordinary `.conf`
+files on the Mac, without SSH or OVH fact gathering:
+
+```bash
+export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
+ansible-playbook -i inventory/hosts.yml playbooks/amneziawg.yml --tags profiles
+```
+
+Profiles are 0600 under `~/Library/Application Support/bedrin-infra/amneziawg/profiles`
+(directory 0700), outside Git. Import with a current 3.1-capable official iOS
+client. They use MTU 1200, public DNS through the tunnel and full IPv4 routing.
+An IPv6 ULA plus `::/0` requests IPv6 capture; the server disables IPv6 and the
+guard drops it. **Real-device IPv6/DNS leak prevention is not yet verified.**
+Keep full-tunnel mode; test iOS imports, roaming, leak behavior and home services
+before family use. `DisableCookies=on` follows the tested profile and trades away
+userspace cookie/rate-limit protection. No DPI-blocking guarantee is implied.
+
+For another device, choose a new name/address and generate its credentials with
+the same upstream tools, never in the repository or in terminal output:
+
+```bash
+umask 077
+KEY_DIR="$HOME/Library/Application Support/bedrin-infra/amneziawg/new-device"
+mkdir -m 700 "$KEY_DIR"
+AWG_IMAGE="$(docker compose -f apps/amneziawg/compose.yml config --format json | jq -r '.services.amneziawg.image')"
+docker run --rm --platform linux/amd64 --network none --cap-drop ALL \
+  --user "$(id -u):$(id -g)" -v "$KEY_DIR:/keys" --entrypoint /bin/bash "$AWG_IMAGE" -ec \
+  'umask 077; awg genkey > /keys/private; awg pubkey < /keys/private > /keys/public; awg genpsk > /keys/psk'
+SOPS_EDITOR='code --wait' sops edit secrets/amneziawg.sops.yml
+```
+
+Add `name`, `address`, `private_key`, `public_key`, `preshared_key` under
+`amneziawg_clients`, then re-export profiles. Server/header keys stay unchanged.
+For revocation remove that peer from SOPS, prepare the updated server file in an
+approved window and restart **only AWG**; recheck after restart. If immediate
+revocation is approved, upstream `awg set awg0 peer PUBLIC_KEY remove` removes it
+in memory first; persist the SOPS/config change so it cannot return on restart.
+Delete the revoked local profile separately. Never log `awg showconf`, `dump`,
+header-protection/private/PSK fields or QR contents. No API/controller is needed.
+
+Before controlled startup: validate the prepared filter, load it atomically,
+verify allowed/denied source paths and unchanged Warpgate RDP, then explicitly
+start AWG. Public UDP activation and boot/reboot testing need separate approval.
+Rollback: stop/disable only `bedrin-amneziawg`, restore the reviewed previous
+shared filter and reload `bedrin-ovh-network`; retain the shared guard/Tailscale
+and all existing application networks. Never flush global firewall rules.
+
 ## Current production
 
 OVH `apps-ovh` / `57.131.201.160`, Ubuntu 26.04 amd64:
