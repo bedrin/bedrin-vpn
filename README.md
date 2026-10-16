@@ -240,26 +240,34 @@ Run these commands from the repository root after filling in the SOPS file. They
 
 ```bash
 brew install jq yq qrencode  # If not already installed; use Homebrew's yq.
-VPN_DEVICE=iphone
+VPN_DEVICE=android
 VPN_PROFILE_DIR="$HOME/Library/Application Support/bedrin-vpn"
 (
   set +x
   set -euo pipefail
   umask 077
+  STEP='creating the profile directory'
+  trap 'printf "Profile export failed while %s.\n" "$STEP" >&2' ERR
   mkdir -p "$VPN_PROFILE_DIR"
   chmod 700 "$VPN_PROFILE_DIR"
+  STEP='decrypting secrets/netcup.sops.yml'
   SECRETS="$(sops decrypt --output-type json secrets/netcup.sops.yml)"
+  STEP="reading the UUID for $VPN_DEVICE (check its email and non-empty id in SOPS)"
   UUID="$(printf '%s' "$SECRETS" | jq -er --arg device "$VPN_DEVICE" '.xray_clients[] | select(.email == $device) | .id | select(length > 0)')"
+  STEP='reading the REALITY private key and short ID from SOPS'
   PRIVATE="$(printf '%s' "$SECRETS" | jq -er '.xray_reality_private_key | select(length > 0)')"
   SID="$(printf '%s' "$SECRETS" | jq -er '.xray_reality_short_id | select(length > 0)')"
-  PUBLIC="$(xray x25519 -i "$PRIVATE" | awk '/^(Password|PublicKey):/{print $NF}')"
+  STEP='deriving the REALITY public key with xray x25519'
+  PUBLIC="$(xray x25519 -i "$PRIVATE" | awk '/^(Password \(PublicKey\)|Password|PublicKey):/{print $NF}')"
   test -n "$PUBLIC"
+  STEP='reading the Netcup inventory settings'
   SERVER="$(yq -er '.all.children.netcup.hosts.vpn-netcup.ansible_host' inventory/hosts.yml)"
   PORT="$(yq -er '.xray_port' inventory/group_vars/netcup.yml)"
   SNI="$(yq -er '.xray_reality_server_name' inventory/group_vars/netcup.yml)"
   XHTTP_PATH="$(yq -er '.xray_xhttp_path' inventory/group_vars/netcup.yml)"
   test -n "$SNI"
   test -n "$XHTTP_PATH"
+  STEP='building the VLESS link'
   LINK="$(jq -nr --arg id "$UUID" --arg server "$SERVER" --arg port "$PORT" \
     --arg sni "$SNI" --arg pbk "$PUBLIC" --arg sid "$SID" \
     --arg path "$XHTTP_PATH" --arg name "Netcup-$VPN_DEVICE" '
@@ -268,11 +276,15 @@ VPN_PROFILE_DIR="$HOME/Library/Application Support/bedrin-vpn"
     | to_entries | map(.key + "=" + (.value | @uri)) | join("&")
     | "vless://\($id)@\($server):\($port)?\(.)#\($name | @uri)"
   ')"
+  STEP='writing the profile TXT and QR PNG files'
   printf '%s\n' "$LINK" > "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt"
   printf '%s' "$LINK" | qrencode -s 8 -o "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
   chmod 600 "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
+  printf 'Created:\n%s\n%s\n' "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
 )
 ```
+
+On failure, the command reports the step without printing credentials. Xray's public-key output label varies by version (`Password (PublicKey)`, `Password`, or `PublicKey`); all three are supported above. To open the output folder in Finder, run `open "$VPN_PROFILE_DIR"` (include the `$` and quotes).
 
 The link contains the REALITY `Password` / `PublicKey` (`pbk`); the server's `PrivateKey` stays in command memory. Parameters are encoded according to the [VLESS share-link format](https://github.com/XTLS/Xray-core/discussions/716). The TXT and PNG files are saved outside Git; both grant VPN access, so share them only with the owner of that profile.
 
@@ -340,20 +352,36 @@ VPN_PROFILE_DIR="$HOME/Library/Application Support/bedrin-vpn"
   set +x
   set -euo pipefail
   umask 077
+  STEP='creating the profile directory'
+  trap 'printf "Profile export failed while %s.\n" "$STEP" >&2' ERR
   mkdir -p "$VPN_PROFILE_DIR"
   chmod 700 "$VPN_PROFILE_DIR"
-  UUID="$(sops decrypt --output-type json secrets/cherry.sops.yml | jq -er --arg device "$VPN_DEVICE" '.xray_clients[] | select(.email == $device) | .id | select(length > 0)')"
+  STEP='decrypting secrets/cherry.sops.yml'
+  SECRETS="$(sops decrypt --output-type json secrets/cherry.sops.yml)"
+  STEP="reading the UUID for $VPN_DEVICE (check its email and non-empty id in SOPS)"
+  UUID="$(printf '%s' "$SECRETS" | jq -er --arg device "$VPN_DEVICE" '.xray_clients[] | select(.email == $device) | .id | select(length > 0)')"
+  STEP='reading the Cherry inventory settings'
   DOMAIN="$(yq -er '.cherry_domain' inventory/group_vars/cherry.yml)"
   XHTTP_PATH="$(yq -er '.xray_xhttp_path' inventory/group_vars/cherry.yml)"
+  test -n "$DOMAIN"
+  test -n "$XHTTP_PATH"
+  STEP='building the VLESS link'
   LINK="$(jq -nr --arg id "$UUID" --arg domain "$DOMAIN" --arg path "$XHTTP_PATH" --arg name "Cherry-$VPN_DEVICE" '
     {encryption:"none", security:"tls", sni:$domain, alpn:"h2", fp:"chrome", type:"xhttp", path:$path, mode:"auto"}
     | to_entries | map(.key + "=" + (.value | @uri)) | join("&")
     | "vless://\($id)@\($domain):443?\(.)#\($name | @uri)"
   ')"
+  STEP='writing the profile TXT and QR PNG files'
   printf '%s\n' "$LINK" > "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt"
   printf '%s' "$LINK" | qrencode -s 8 -o "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
   chmod 600 "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
+  printf 'Created:\n%s\n%s\n' "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
 )
+```
+
+The export reports the failed step without printing credentials. After it prints both created paths, open the QR code or copy the link in the same terminal:
+
+```bash
 open "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
 pbcopy < "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt"
 ```
