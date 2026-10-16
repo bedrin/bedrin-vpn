@@ -1,0 +1,13 @@
+[Unit]
+Description=Shared OVH host network guard
+Before=bedrin-warpgate.service tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft --file /opt/bedrin-infra/network/filter.nft
+ExecReload=/usr/sbin/nft --file /opt/bedrin-infra/network/filter.nft
+# Stop keeps rules. Remove the table only after ALL consumers are shut down.
+
+[Install]
+WantedBy=multi-user.target

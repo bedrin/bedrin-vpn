@@ -1,0 +1,25 @@
+[Unit]
+Description=Warpgate rescue console (Docker Compose)
+Requires=docker.service bedrin-ovh-network.service
+After=docker.service bedrin-ovh-network.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/bedrin-infra/warpgate
+ExecStartPre=/usr/sbin/nft --file /opt/bedrin-infra/network/filter.nft
+ExecStartPre=/usr/sbin/nft list table inet bedrin_rescue
+ExecStartPre=/usr/bin/test -s /var/lib/bedrin-infra/warpgate/tls.certificate.pem
+ExecStartPre=/usr/bin/test -s /var/lib/bedrin-infra/warpgate/tls.key.pem
+ExecStartPre=/usr/bin/docker compose --env-file compose.env config --quiet
+ExecStart=/usr/bin/docker compose --env-file compose.env up --no-color --abort-on-container-exit --exit-code-from warpgate
+ExecStop=/usr/bin/docker compose --env-file compose.env stop
+Restart=always
+RestartSec=5s
+TimeoutStartSec=180
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

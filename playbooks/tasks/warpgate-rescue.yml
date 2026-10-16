@@ -1,0 +1,95 @@
+---
+# Explicit --tags rescue only, after approval. Private key stays in Warpgate.
+- name: Require the selected Warpgate public key on the Mac
+  ansible.builtin.assert:
+    that:
+      - warpgate_rescue_public_key_file | default('') | length > 0
+
+- name: Validate the public key using OpenSSH on the Mac
+  ansible.builtin.command:
+    argv: [ssh-keygen, -l, -f, "{{ warpgate_rescue_public_key_file }}"]
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Require one plain Ed25519 public key
+  ansible.builtin.assert:
+    that:
+      - >-
+        lookup('ansible.builtin.file', warpgate_rescue_public_key_file)
+        .splitlines() | length == 1
+      - >-
+        lookup('ansible.builtin.file', warpgate_rescue_public_key_file)
+        is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( .*)?$')
+  no_log: true
+
+- name: Inspect an existing rescue account before managing it
+  ansible.builtin.getent:
+    database: passwd
+    key: rescue
+    fail_key: false
+
+- name: Refuse to take over an unrelated existing account
+  ansible.builtin.assert:
+    that:
+      - >-
+        ansible_facts['getent_passwd']['rescue'] is none or
+        ansible_facts['getent_passwd']['rescue'][3] == 'Warpgate OVH rescue'
+
+- name: Create the dedicated account without a reusable initial password
+  ansible.builtin.user:
+    name: rescue
+    comment: Warpgate OVH rescue
+    shell: /bin/bash
+    create_home: true
+    groups: ''
+    # Owner chooses a password with passwd; reruns preserve it.
+    password: '!'
+    update_password: on_create
+
+- name: Protect the rescue SSH directory
+  ansible.builtin.file:
+    path: /home/rescue/.ssh
+    state: directory
+    owner: rescue
+    group: rescue
+    mode: '0700'
+
+- name: Authorize only the selected Warpgate key from the proxy bridge
+  ansible.builtin.copy:
+    content: >-
+      from="172.30.254.2",restrict,pty
+      {{ lookup('ansible.builtin.file', warpgate_rescue_public_key_file) }}
+    dest: /home/rescue/.ssh/authorized_keys
+    owner: rescue
+    group: rescue
+    mode: '0600'
+  diff: false
+
+- name: Require the rescue user's own password for deliberate sudo elevation
+  ansible.builtin.copy:
+    content: "rescue ALL=(ALL:ALL) PASSWD: ALL\n"
+    dest: /etc/sudoers.d/90-rescue
+    owner: root
+    group: root
+    mode: '0440'
+    validate: /usr/sbin/visudo --check --file %s
+
+- name: Restrict only rescue SSH without changing existing administrator access
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: '# {mark} Warpgate rescue'
+    insertafter: EOF
+    block: |
+      Match User rescue
+          AllowUsers rescue@172.30.254.2
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          DisableForwarding yes
+      Match all
+    backup: true
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload rescue SSH configuration

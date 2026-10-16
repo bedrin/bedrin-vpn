@@ -3,8 +3,8 @@
 Current application source is `apps/wordpress/` and `apps/sniffy/`; operational
 policy and DigitalOcean retirement gates are in [OPERATIONS.md](OPERATIONS.md).
 All server restores, deployments, DNS changes and email tests require incident
-approval. Preserve surviving data first. This milestone used only disposable
-local copies; no live server was contacted.
+approval. Preserve surviving data first. Recovery rehearsals below used
+disposable local copies; current installation gates are in OPERATIONS.md.
 
 ## Recovery materials and limits
 
@@ -31,7 +31,7 @@ Restore original 23 published posts + four drafts, three pages, 236 attachments,
 seven sliders and 3,594 pending comments for this checkpoint; production may now
 have more. The recovered GIF is not a Media Library attachment: restore it too.
 
-The three SOPS files are encrypted in the repository/current repository snapshot.
+The SOPS files are encrypted in the repository/current repository snapshot.
 Keep the **age identity separately**, not alongside ciphertext in plaintext:
 `$HOME/Library/Application Support/sops/age/keys.txt` (0600). Do not generate a
 replacement key. Independent key recovery and completed iCloud upload require
@@ -44,6 +44,52 @@ provider backup. Last owner-confirmed point: Oct 14 2026 23:15, before cutover.
 Confirm a successful post-cutover point manually. Provider retention/account
 availability and live-VM SQL consistency are not guarantees. The encrypted
 independent checkpoint is a separate recovery source, not continuous replication.
+
+## Rescue console recovery
+
+Warpgate source is `apps/warpgate/compose.yml` plus `playbooks/warpgate.yml`
+and `playbooks/files/bedrin-{warpgate,ovh-network}.service`;
+`playbooks/templates/ovh-network.nft.j2` owns only the `inet bedrin_rescue` table
+(the existing name is retained for atomic replacement). The encryption key is
+in `secrets/warpgate.sops.yml`. Restore the guard before either Tailscale or
+Warpgate starts; its persistent file is `/opt/bedrin-infra/network/filter.nft`.
+The shared-guard handover passed Checkpoint 2A; the old loader is disabled/inactive.
+See OPERATIONS for its preserved rollback archive. Do not enable both old and new
+policy loaders at boot. Stopping Warpgate alone leaves Tailscale/guard running;
+shared-network teardown requires checking and stopping every consumer first,
+including any future AmneziaWG service.
+Checkpoint 2B validated OVH-only `stateful-filtering=false` with normal netfilter
+and the narrow tower TCP3389 grant. On fresh recovery keep stateful filtering
+enabled until the shared guard and isolation checks pass. To block new forwarded
+connections, use `sudo tailscale set --stateful-filtering=true`; this does not
+terminate existing conntracked sessions. Warpgate-only shutdown leaves the shared
+guard and Tailscale running, as documented in OPERATIONS.
+Docker never autostarts Warpgate; systemd requires and reloads the guard first.
+After approved recovery, keep native ports unpublished and validate the private
+tunnel/MFA before any public activation or startup enablement. Public Caddy
+integration was activated on 2026-10-16; Warpgate boot startup remains disabled.
+Fresh recovery must establish private authentication/targets first, then follow
+OPERATIONS public-mode flags and guard checks, recopy the public upstream
+certificate and attach only Caddy to the rescue proxy network. Do not restore
+forwarded-header trust without its host/forwarding access gates. Accepted session
+and RDP decisions are in `apps/warpgate/SECURITY.md` and must remain unchanged.
+No separate backup service is planned. Existing OVH protection may help, but
+complete loss of `/var/lib/bedrin-infra/warpgate` can require manual recreation
+of users, TOTP enrollment, target roles, host-key pins and target credentials.
+New SSH client keys must be reauthorized on targets; the encryption key alone
+cannot reconstruct lost SQLite state. Keep independent personal/provider access.
+
+For surviving data, preserve it before repair; SQLite uses WAL, so do not copy
+only its main file while running. Any approved restore must pair data with its
+original encryption key. Never overwrite an existing key with a newly generated
+one. Do not copy the local PoC into production or recover by resetting targets.
+Official `recover-access` adds a password and resets the user's HTTP auth policy;
+in 0.29.2 it does not remove OTP credentials or override global MFA Require.
+Rehearse this on a disposable copy before activation. A lost-OTP incident may
+need privileged, isolated MFA-policy repair and fresh enrollment; never expose
+the public console with MFA relaxed. Full loss can instead use fresh setup and
+manual reconfiguration, with explicit incident approval. No restore is tested
+by private installation. See the activation gates and scoped rollback in OPERATIONS.md.
 
 ## A. Provider restore
 

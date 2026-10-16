@@ -1,0 +1,233 @@
+---
+# Explicit file preparation; activation and interactive setup remain separate.
+- name: Prepare private Warpgate and the shared OVH network guard
+  hosts: ovh
+  become: true
+  gather_facts: true
+
+  vars:
+    warpgate_deploy_dir: /opt/bedrin-infra/warpgate
+    warpgate_data_dir: /var/lib/bedrin-infra/warpgate
+    # Phase B allocation: keep Compose and host filtering on the same addresses.
+    warpgate_proxy_subnet: 172.30.254.0/29
+    warpgate_proxy_ip: 172.30.254.2
+    warpgate_proxy_gateway: 172.30.254.1
+    warpgate_egress_subnet: 172.30.254.8/29
+    warpgate_egress_ip: 172.30.254.10
+    warpgate_egress_gateway: 172.30.254.9
+    warpgate_external_host: localhost
+    warpgate_external_port: 18445
+    # Activation-only: enables forwarded identity plus its host access gate.
+    warpgate_public_enabled: false
+
+  pre_tasks:
+    - name: Require the existing OVH administrator and tested platform
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'apps-ovh'
+          - ansible_user == 'bedrin'
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['distribution_version'] == '26.04'
+          - ansible_facts['architecture'] == 'x86_64'
+      tags: [always]
+
+    - name: Require the approved public identity when preparing proxy trust
+      ansible.builtin.assert:
+        that:
+          - warpgate_external_host == 'console.kudyablik.eu'
+          - warpgate_external_port | int == 443
+      when: warpgate_public_enabled | bool
+
+    - name: Verify existing Compose without changing host packages
+      ansible.builtin.command: docker compose version
+      changed_when: false
+      check_mode: false
+
+    - name: Decrypt the rescue encryption key on the Mac
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/../secrets/warpgate.sops.yml"
+      no_log: true
+
+    - name: Require the generated 32-byte base64 encryption key
+      ansible.builtin.assert:
+        that:
+          - warpgate_encryption_key is match('^[A-Za-z0-9+/]{43}=$')
+          - >-
+            warpgate_encryption_key |
+            b64decode(encoding='latin-1') | length == 32
+      no_log: true
+
+  tasks:
+    - name: Create the root-only deployment directory
+      ansible.builtin.file:
+        path: "{{ warpgate_deploy_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Create persistent data for the official image UID
+      ansible.builtin.file:
+        path: "{{ warpgate_data_dir }}"
+        state: directory
+        owner: '1000'
+        group: '1000'
+        mode: '0700'
+
+    - name: Inspect an existing encryption key without displaying it
+      ansible.builtin.stat:
+        path: "{{ warpgate_deploy_dir }}/encryption-key"
+        checksum_algorithm: sha256
+      register: warpgate_existing_key
+      no_log: true
+
+    - name: Require separately coordinated rotation of an existing key
+      ansible.builtin.assert:
+        that:
+          - >-
+            not warpgate_existing_key.stat.exists or
+            warpgate_existing_key.stat.checksum ==
+            ((warpgate_encryption_key ~ '\n') | hash('sha256'))
+        fail_msg: >-
+          Preserve the existing encryption key; rotate it separately.
+      no_log: true
+
+    - name: Write the encryption key separately from Compose configuration
+      ansible.builtin.copy:
+        content: "{{ warpgate_encryption_key }}\n"
+        dest: "{{ warpgate_deploy_dir }}/encryption-key"
+        owner: root
+        group: '1000'
+        mode: '0440'
+      no_log: true
+      diff: false
+
+    - name: Prepare nonsecret bridge allocation
+      ansible.builtin.copy:
+        content: |
+          WARPGATE_PROXY_SUBNET={{ warpgate_proxy_subnet }}
+          WARPGATE_PROXY_IP={{ warpgate_proxy_ip }}
+          WARPGATE_PROXY_GATEWAY={{ warpgate_proxy_gateway }}
+          WARPGATE_EGRESS_SUBNET={{ warpgate_egress_subnet }}
+          WARPGATE_EGRESS_IP={{ warpgate_egress_ip }}
+          WARPGATE_EGRESS_GATEWAY={{ warpgate_egress_gateway }}
+        dest: "{{ warpgate_deploy_dir }}/compose.env"
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Prepare immutable listeners without touching SQLite state
+      ansible.builtin.copy:
+        content: |
+          # Auth, recording and browser-client settings live in SQLite.
+          # Complete the acceptance checklist before starting/enabling the unit.
+          database_url: sqlite:/data/db
+          external_host: {{ warpgate_external_host }}
+          http:
+            listen: '{{ warpgate_proxy_ip }}:8888'
+            external_host: {{ warpgate_external_host }}
+            external_port: {{ warpgate_external_port }}
+            certificate: /data/tls.certificate.pem
+            key: /data/tls.key.pem
+            proxy_protocol: false
+            # Off until Caddy-only filtering and spoofing tests pass.
+            trust_x_forwarded_headers: {{ warpgate_public_enabled | lower }}
+            session_max_age: 15m
+            cookie_max_age: 1h
+          ssh:
+            enable: false
+            host_key_verification: auto_reject
+          rdp:
+            enable: false
+          vnc:
+            enable: false
+          mysql:
+            enable: false
+          postgres:
+            enable: false
+          kubernetes:
+            enable: false
+        dest: "{{ warpgate_deploy_dir }}/warpgate.yaml"
+        owner: root
+        group: '1000'
+        mode: '0440'
+
+    - name: Validate and install the unpublished Warpgate Compose project
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../apps/warpgate/compose.yml"
+        dest: "{{ warpgate_deploy_dir }}/compose.yml"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: >-
+          docker compose --env-file {{ warpgate_deploy_dir }}/compose.env
+          --file %s config --quiet
+
+    - name: Create the root-only shared host network directory
+      ansible.builtin.file:
+        path: /opt/bedrin-infra/network
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Resolve the trusted administrator UID for public-proxy preparation
+      ansible.builtin.getent:
+        database: passwd
+        key: bedrin
+      when: warpgate_public_enabled | bool
+
+    - name: Prepare and validate the shared host filter without applying it
+      ansible.builtin.template:
+        src: ovh-network.nft.j2
+        dest: /opt/bedrin-infra/network/filter.nft
+        owner: root
+        group: root
+        mode: '0600'
+        validate: /usr/sbin/nft --check --file %s
+
+    - name: Install units without enabling, starting or restarting anything
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [bedrin-warpgate.service, bedrin-ovh-network.service]
+      notify: Reload Warpgate unit definition
+
+    - name: Prepare OVH-only Tailscale unit dependency directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/tailscaled.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Require the shared guard before OVH Tailscale can start
+      ansible.builtin.copy:
+        content: |
+          [Unit]
+          Requires=bedrin-ovh-network.service
+          After=bedrin-ovh-network.service
+        # Update the existing drop-in in place; never leave two dependencies.
+        dest: >-
+          /etc/systemd/system/tailscaled.service.d/20-bedrin-rescue-filter.conf
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload Warpgate unit definition
+
+    - name: Prepare the separately approved rescue identity
+      ansible.builtin.import_tasks: tasks/warpgate-rescue.yml
+      tags: [never, rescue]
+
+  handlers:
+    - name: Reload Warpgate unit definition
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Reload rescue SSH configuration
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded

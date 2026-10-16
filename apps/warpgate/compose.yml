@@ -1,0 +1,90 @@
+---
+# Private deployment only. No host ports; public Caddy integration is separate.
+name: bedrin-warpgate
+services:
+  warpgate:
+    image: >-
+      ghcr.io/warp-tech/warpgate:0.29.2@sha256:259922c0b65199e9a0178ace0a0f70a547e2fe4641632a5d1dc19916f06660c1
+    user: '1000:1000'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    # The official image accepts an environment key, not a key-file setting.
+    # Read the secret at runtime so `compose config` never contains its value.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        WARPGATE_ENCRYPTION_KEY="$$(cat /run/secrets/encryption_key)"
+        export WARPGATE_ENCRYPTION_KEY
+        exec warpgate --skip-securing-files "$$@"
+      - warpgate
+    command: [run]
+    environment:
+      WARPGATE_CONFIG: /etc/warpgate.yaml
+      WARPGATE_PEER_ADDRESS: ${WARPGATE_PROXY_IP:-172.30.254.2}:8888
+    secrets: [encryption_key]
+    volumes:
+      - type: bind
+        source: /var/lib/bedrin-infra/warpgate
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /opt/bedrin-infra/warpgate/warpgate.yaml
+        target: /etc/warpgate.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs: ['/tmp:rw,nosuid,nodev,size=32m,mode=1777']
+    networks:
+      proxy:
+        ipv4_address: ${WARPGATE_PROXY_IP:-172.30.254.2}
+        aliases: [warpgate.local]
+      egress:
+        ipv4_address: ${WARPGATE_EGRESS_IP:-172.30.254.10}
+    # Verify the setup-generated certificate AND its warpgate.local SAN.
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --quiet
+        - --spider
+        - --ca-certificate=/data/tls.certificate.pem
+        - https://warpgate.local:8888/@warpgate/api/info
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    # systemd starts/supervises Compose only after the host filter is loaded.
+    restart: 'no'
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+secrets:
+  encryption_key:
+    file: /opt/bedrin-infra/warpgate/encryption-key
+networks:
+  # Only Warpgate and, after approval, existing Caddy may join this bridge.
+  proxy:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: br-rescue-proxy
+    ipam:
+      config:
+        - subnet: ${WARPGATE_PROXY_SUBNET:-172.30.254.0/29}
+          gateway: ${WARPGATE_PROXY_GATEWAY:-172.30.254.1}
+  # Host routing/NAT, not a separate Tailscale identity. See OPERATIONS.md.
+  egress:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: br-rescue-out
+    ipam:
+      config:
+        - subnet: ${WARPGATE_EGRESS_SUBNET:-172.30.254.8/29}
+          gateway: ${WARPGATE_EGRESS_GATEWAY:-172.30.254.9}

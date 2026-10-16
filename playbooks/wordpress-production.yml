@@ -11,8 +11,15 @@
     wordpress_data_dir: /var/lib/bedrin-infra/wordpress-production
     wordpress_cron_enabled: false
     wordpress_offline_images: false
+    warpgate_public_enabled: false
     wordpress_release_dir: >-
       {{ wordpress_deploy_dir }}/releases/{{ wordpress_release_id }}
+    wordpress_compose_files: >-
+      {{ [wordpress_deploy_dir ~ '/compose.yml'] +
+      ([wordpress_deploy_dir ~ '/images-offline.yml']
+       if wordpress_offline_images | bool else []) +
+      ([wordpress_deploy_dir ~ '/warpgate-compose.yml']
+       if warpgate_public_enabled | bool else []) }}
 
   pre_tasks:
     - name: Require the provisioned OVH host and an explicit immutable release
@@ -222,6 +229,34 @@
         group: root
         mode: '0644'
 
+    - name: Prepare the approved rescue proxy assets without activating Caddy
+      when: warpgate_public_enabled | bool
+      block:
+        - name: Read only Warpgate's public certificate for upstream trust
+          ansible.builtin.slurp:
+            src: /var/lib/bedrin-infra/warpgate/tls.certificate.pem
+          register: wordpress_warpgate_certificate
+
+        - name: Install the public upstream certificate without its private key
+          ansible.builtin.copy:
+            content: "{{ wordpress_warpgate_certificate.content | b64decode }}"
+            dest: "{{ wordpress_deploy_dir }}/warpgate.crt"
+            owner: root
+            group: root
+            mode: '0644'
+          diff: false
+
+        - name: Install the opt-in Caddy wrapper and Compose overlay
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../apps/warpgate/{{ item.src }}"
+            dest: "{{ wordpress_deploy_dir }}/{{ item.dest }}"
+            owner: root
+            group: root
+            mode: '0600'
+          loop:
+            - {src: public.Caddyfile, dest: warpgate.Caddyfile}
+            - {src: public-compose.yml, dest: warpgate-compose.yml}
+
     - name: Install separate production paths for Compose
       ansible.builtin.copy:
         content: |
@@ -229,9 +264,7 @@
           PRODUCTION_DATA_DIR={{ wordpress_data_dir }}
           PRODUCTION_CONFIG_DIR={{ wordpress_deploy_dir }}
           ACME_EMAIL={{ wordpress_acme_email }}
-          {% if wordpress_offline_images | bool %}
-          COMPOSE_FILE={{ wordpress_deploy_dir }}/compose.yml:{{ wordpress_deploy_dir }}/images-offline.yml
-          {% endif %}
+          COMPOSE_FILE={{ wordpress_compose_files | join(':') }}
         dest: "{{ wordpress_deploy_dir }}/production.env"
         owner: root
         group: root

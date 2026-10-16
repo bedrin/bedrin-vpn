@@ -1,7 +1,8 @@
 {
   // Both public VPN servers will use this tag.
   "tagOwners": {
-    "tag:vpn-entry": ["autogroup:owner", "autogroup:admin"]
+    "tag:vpn-entry": ["autogroup:owner", "autogroup:admin"],
+    "tag:rescue-console": ["autogroup:owner", "autogroup:admin"]
   },
 
   "grants": [
@@ -37,6 +38,13 @@
     // VPN servers → Windows RDP (when enabled).
     {
       "src": ["tag:vpn-entry"],
+      "dst": ["100.78.42.51"],
+      "ip": ["tcp:3389"]
+    },
+
+    // Rescue console -> tower RDP only; host guard isolates Docker sources.
+    {
+      "src": ["tag:rescue-console"],
       "dst": ["100.78.42.51"],
       "ip": ["tcp:3389"]
     }

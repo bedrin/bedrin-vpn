@@ -1,0 +1,56 @@
+# Shared OVH host guard; only validated Warpgate permissions exist today.
+# Keep the existing table name so deployment atomically replaces the live guard.
+# Never flush Docker/Tailscale/global rules or change their policies.
+add table inet bedrin_rescue
+flush table inet bedrin_rescue
+
+table inet bedrin_rescue {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        # Replies to the private host-originated SSH-tunnel connection.
+        iifname "br-rescue-proxy" ct state established,related counter return
+        # Network path only: no rescue account or target credentials are installed.
+        iifname "br-rescue-proxy" ip saddr {{ warpgate_proxy_ip }} ip daddr {{ warpgate_proxy_gateway }} tcp dport 22 ct state new counter return
+        iifname "br-rescue-proxy" counter drop
+        iifname "br-rescue-out" counter drop
+        # Other Docker bridges cannot use services on the host's tailnet IPs.
+        iifname "br-*" ip daddr 100.64.0.0/10 counter drop
+        iifname "docker0" ip daddr 100.64.0.0/10 counter drop
+        iifname "br-*" ip6 daddr fd7a:115c:a1e0::/48 counter drop
+        iifname "docker0" ip6 daddr fd7a:115c:a1e0::/48 counter drop
+    }
+
+    chain forward {
+        type filter hook forward priority -10; policy accept;
+        # Preserve replies to incoming tailnet connections (e.g. public Caddy).
+        # Do NOT broadly allow original-direction ESTABLISHED traffic.
+        oifname "tailscale0" ct direction reply ct state established,related counter return
+        # Explicit service permission: Warpgate -> tower RDP, TCP only.
+        iifname "br-rescue-out" ip saddr {{ warpgate_egress_ip }} oifname "tailscale0" ip daddr 100.78.42.51 tcp dport 3389 ct state new,established counter return
+        # Related ICMP errors for that destination, not a general ping allowance.
+        iifname "br-rescue-out" ip saddr {{ warpgate_egress_ip }} oifname "tailscale0" ip daddr 100.78.42.51 ip protocol icmp ct state related counter return
+        # All other forwarded tailnet traffic, from ANY interface, is denied.
+        # This covers unknown bridges, physical ingress, IPv4 and IPv6.
+        oifname "tailscale0" counter drop
+
+        # If bridge netfilter is enabled later, preserve same-proxy traffic.
+        # Membership is restricted to Warpgate and, only after approval, Caddy.
+        iifname "br-rescue-proxy" oifname "br-rescue-proxy" counter return
+        ip daddr {{ warpgate_proxy_ip }} tcp dport 8888 counter drop
+        # Replies to the permitted Warpgate flow; Docker/Tailscale still apply.
+        iifname "tailscale0" oifname "br-rescue-out" ip daddr {{ warpgate_egress_ip }} ct state established,related counter return
+        iifname "br-rescue-out" counter drop
+        oifname "br-rescue-out" counter drop
+        iifname "br-rescue-proxy" counter drop
+    }
+{% if warpgate_public_enabled | default(false) | bool %}
+
+    # Public activation only: prevent direct host-user access spoofing XFF.
+    # Preserve root and the existing trusted bedrin SSH-tunnel/recovery path.
+    chain output {
+        type filter hook output priority -10; policy accept;
+        ip daddr {{ warpgate_proxy_ip }} tcp dport 8888 meta skuid { 0, {{ ansible_facts['getent_passwd']['bedrin'][1] }} } counter return
+        ip daddr {{ warpgate_proxy_ip }} tcp dport 8888 counter drop
+    }
+{% endif %}
+}

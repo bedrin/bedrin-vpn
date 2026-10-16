@@ -1,0 +1,15 @@
+---
+# Opt-in overlay for the EXISTING public Caddy; never a second public proxy.
+services:
+  caddy:
+    volumes:
+      - ${PRODUCTION_CONFIG_DIR:?}/warpgate.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${PRODUCTION_CONFIG_DIR:?}/Caddyfile:/etc/caddy/wordpress.Caddyfile:ro
+      - ${PRODUCTION_CONFIG_DIR:?}/warpgate.crt:/etc/caddy/warpgate.crt:ro
+    networks:
+      rescue_proxy:
+        ipv4_address: 172.30.254.3
+networks:
+  rescue_proxy:
+    external: true
+    name: bedrin-warpgate_proxy

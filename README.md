@@ -18,9 +18,10 @@ apps/wordpress/       production Compose/Caddy/PHP, MU plugins, release metadata
   overrides/resend/   one small corrected upstream file, license and provenance
   recovery/           local-only recovery Compose/fixtures and count query
 apps/sniffy/          pinned Compose deployment
+apps/warpgate/        rescue-console Compose and shared-Caddy overlay
 playbooks/            existing host/VPN and separate application playbooks
 inventory/            shared host groups/settings
-secrets/              SOPS-encrypted VPN and production WordPress credentials
+secrets/              SOPS-encrypted VPN, WordPress and rescue-console secrets
 examples/             nonsecret credential schemas
 ```
 
@@ -38,11 +39,25 @@ Run on the Mac from this repository. These commands validate/check, not deploy:
 export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
 ARTIFACTS="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Binaries/Backups/wordpress-production-20261015"
 ansible-playbook -i inventory/hosts.yml playbooks/wordpress-production.yml \
-  --limit apps-ovh -e "@$ARTIFACTS/production-vars.json" --check
+  --limit apps-ovh -e "@$ARTIFACTS/production-vars.json" \
+  -e '{"warpgate_public_enabled":true}' --check
 ansible-playbook -i inventory/hosts.yml playbooks/sniffy.yml --limit apps-ovh --check
 ```
 
 Review and obtain deployment approval before repeating without `--check`.
+
+Warpgate is live at **https://console.kudyablik.eu/@warpgate**, behind existing
+Caddy with password + TOTP. Its container publishes no ports; boot startup remains
+disabled pending separate approval. Validate locally without contacting any server:
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/warpgate.yml --syntax-check
+docker compose -f apps/warpgate/compose.yml config --quiet
+```
+
+Its playbook prepares files only and is not part of `site.yml`. Even `--check`
+against OVH contacts the server and needs approval. See OPERATIONS for manual
+setup, public-mode preparation flags, filter/systemd startup ordering and rollback.
 WordPress preparation does not start/restart services or import data; see operations.
 Application playbooks remain separate from `site.yml` and host provisioning.
 

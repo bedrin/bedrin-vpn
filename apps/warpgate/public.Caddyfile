@@ -1,0 +1,16 @@
+# Activation-only wrapper: preserve the existing blog/Sniffy routes and globals.
+import /etc/caddy/wordpress.Caddyfile
+
+console.kudyablik.eu {
+	reverse_proxy https://warpgate.local:8888 {
+		# Caddy's default XFF handling rejects spoofing; no trusted_proxies.
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host console.kudyablik.eu
+		header_up -Forwarded
+		header_up -X-Real-IP
+		transport http {
+			tls_trust_pool file /etc/caddy/warpgate.crt
+			tls_server_name warpgate.local
+		}
+	}
+}

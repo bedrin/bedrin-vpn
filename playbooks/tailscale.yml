@@ -1,8 +1,10 @@
 ---
-- name: Install Tailscale on Netcup and Cherry without authenticating
-  hosts: netcup:cherry
+- name: Install host Tailscale without authenticating
+  hosts: netcup:cherry:ovh
   become: true
   gather_facts: true
+  # Package installation must not restart unrelated OVH production services.
+  environment: "{{ {'NEEDRESTART_MODE': 'l'} if inventory_hostname == 'apps-ovh' else {} }}"
 
   vars:
     tailscale_repository_url: >-
