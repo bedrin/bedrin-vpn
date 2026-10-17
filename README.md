@@ -224,92 +224,19 @@ ansible-playbook -i inventory/hosts.yml playbooks/netcup.yml --limit vpn-netcup
 
 The playbook loads encrypted secrets **on the Mac**, renders and validates Xray, then starts Docker Compose via systemd. Never use `--extra-vars @secrets/netcup.yml`. TCP 443 must be open; changing SSH/firewall/DNS is not part of this playbook.
 
-## 5. Mobile clients and first connection test
+## 5. Kudyablik Private Access
 
-**iPhone:** [Shadowrocket](https://apps.apple.com/de/app/shadowrocket/id932747118) **2.2.92** (primary); [Happ](https://apps.apple.com/de/app/happ-proxy-utility/id6504287215) **6.0.0** (backup). **Android:** [Happ 4.7.1](https://github.com/Happ-proxy/happ-android/releases/tag/4.7.1) primary (Xray-core 26.9.9; verify the installed build); [v2rayNG](https://github.com/2dust/v2rayNG/releases) backup. Google Play and direct APK releases can update on different schedules.
-
-First Netcup profile: server `159.195.124.38`, port `443`, VLESS, transport XHTTP, path `/vpn`, REALITY, the SNI from group vars, your device UUID, X25519 public key / password and short ID. No XTLS Vision flow. The exact supported XHTTP mode/URL import varies by client: confirm in both installed apps before calling the profile working.
-
-**Shadowrocket on Netcup:** set the profile's fingerprint to **Chrome 140** and save it. This is the confirmed working setting; the connection did not work with the previous fingerprint setting. Check it after every QR/link import, since the generated link uses the generic `fp=chrome` value.
-
-**Xray version:** `26.10.10` is pinned in group vars as an upstream **pre-release**, not an established compatible stable build. `26.3.27` is tagged latest stable but predates `freedom.finalRules` used by this configuration. Validate real browsing over Shadowrocket and Happ; do not downgrade blindly or assume that a successful ping equals usable traffic. Freeze the tested server/client versions before travel.
-
-### 5.1. Create a `vless://` link and QR code on your Mac
-
-Run these commands from the repository root after filling in the SOPS file. They export an existing profile without generating new keys. `VPN_DEVICE` matches the `email` field in `xray_clients`; for the second phone, use `android` after adding and deploying its separate UUID.
+See [CLIENTS.md](CLIENTS.md) for the encrypted static portal, password-protected
+PDF, client compatibility and safe delivery. Build a dummy package locally:
 
 ```bash
-brew install jq yq qrencode  # If not already installed; use Homebrew's yq.
-VPN_DEVICE=android
-VPN_PROFILE_DIR="$HOME/Library/Application Support/bedrin-vpn"
-(
-  set +x
-  set -euo pipefail
-  umask 077
-  STEP='creating the profile directory'
-  trap 'printf "Profile export failed while %s.\n" "$STEP" >&2' ERR
-  mkdir -p "$VPN_PROFILE_DIR"
-  chmod 700 "$VPN_PROFILE_DIR"
-  STEP='decrypting secrets/netcup.sops.yml'
-  SECRETS="$(sops decrypt --output-type json secrets/netcup.sops.yml)"
-  STEP="reading the UUID for $VPN_DEVICE (check its email and non-empty id in SOPS)"
-  UUID="$(printf '%s' "$SECRETS" | jq -er --arg device "$VPN_DEVICE" '.xray_clients[] | select(.email == $device) | .id | select(length > 0)')"
-  STEP='reading the REALITY private key and short ID from SOPS'
-  PRIVATE="$(printf '%s' "$SECRETS" | jq -er '.xray_reality_private_key | select(length > 0)')"
-  SID="$(printf '%s' "$SECRETS" | jq -er '.xray_reality_short_id | select(length > 0)')"
-  STEP='deriving the REALITY public key with xray x25519'
-  PUBLIC="$(xray x25519 -i "$PRIVATE" | awk '/^(Password \(PublicKey\)|Password|PublicKey):/{print $NF}')"
-  test -n "$PUBLIC"
-  STEP='reading the Netcup inventory settings'
-  SERVER="$(yq -er '.all.children.netcup.hosts.vpn-netcup.ansible_host' inventory/hosts.yml)"
-  PORT="$(yq -er '.xray_port' inventory/group_vars/netcup.yml)"
-  SNI="$(yq -er '.xray_reality_server_name' inventory/group_vars/netcup.yml)"
-  XHTTP_PATH="$(yq -er '.xray_xhttp_path' inventory/group_vars/netcup.yml)"
-  test -n "$SNI"
-  test -n "$XHTTP_PATH"
-  STEP='building the VLESS link'
-  LINK="$(jq -nr --arg id "$UUID" --arg server "$SERVER" --arg port "$PORT" \
-    --arg sni "$SNI" --arg pbk "$PUBLIC" --arg sid "$SID" \
-    --arg path "$XHTTP_PATH" --arg name "Netcup-$VPN_DEVICE" '
-    {encryption:"none", security:"reality", sni:$sni, fp:"chrome", pbk:$pbk,
-     sid:$sid, type:"xhttp", path:$path, mode:"auto"}
-    | to_entries | map(.key + "=" + (.value | @uri)) | join("&")
-    | "vless://\($id)@\($server):\($port)?\(.)#\($name | @uri)"
-  ')"
-  STEP='writing the profile TXT and QR PNG files'
-  printf '%s\n' "$LINK" > "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt"
-  printf '%s' "$LINK" | qrencode -s 8 -o "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
-  chmod 600 "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
-  printf 'Created:\n%s\n%s\n' "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
-)
+.venv/bin/python apps/clients/generate.py olga-travel-android "$HOME/olga-access-demo" --demo --profiles
 ```
 
-On failure, the command reports the step without printing credentials. Xray's public-key output label varies by version (`Password (PublicKey)`, `Password`, or `PublicKey`); all three are supported above. To open the output folder in Finder, run `open "$VPN_PROFILE_DIR"` (include the `$` and quotes).
-
-The link contains the REALITY `Password` / `PublicKey` (`pbk`); the server's `PrivateKey` stays in command memory. Parameters are encoded according to the [VLESS share-link format](https://github.com/XTLS/Xray-core/discussions/716). The TXT and PNG files are saved outside Git; both grant VPN access, so share them only with the owner of that profile.
-
-### 5.2. Import a profile using its QR code
-
-In the same terminal, open the PNG on your Mac or display the QR code directly in the terminal:
-
-```bash
-open "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.png"
-qrencode -t ansiutf8 < "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt"
-```
-
-On your phone, open the QR scanner **inside the VPN app**: in Happ, add a configuration → scan a QR code; in Shadowrocket, use the scanner icon on the main screen. Point the camera at your Mac's screen and save the `Netcup-iphone` (or `Netcup-android`) profile. Enable it, allow iOS/Android to add the VPN configuration, and verify that websites load through the VPN.
-
-### 5.3. Copy the link to share it
-
-In the same terminal, copy the **complete link** to your Mac's clipboard and paste it into a private message to the intended recipient:
-
-```bash
-pbcopy < "$VPN_PROFILE_DIR/netcup-$VPN_DEVICE.txt"
-```
-
-On your phone, copy the entire received link, starting with `vless://`. In Happ, add a configuration → import from clipboard; in Shadowrocket, open the app and accept the clipboard import prompt. If no prompt appears, use the QR code. [Happ supports both import methods](https://www.happ.su/main/faq/adding-configuration-subscription).
-
-After importing, check XHTTP, path `/vpn`, REALITY, SNI, your UUID and short ID; Flow must be empty. In **Shadowrocket**, explicitly select fingerprint **Chrome 140**; the generic `chrome` value in the link is insufficient for the tested Netcup setup. `mode=auto` lets the client select its mode; if the app did not import that setting, choose `auto` or `stream-one` for REALITY manually. Successful scanning does not confirm that the VPN works: the installed apps still need testing on the phone.
+The portal is live at https://connect.kudyablik.eu. Only `public/` is deployable;
+`delivery/` contains private invitations and offline materials. PDFs open with
+`dima` as a casual-viewing deterrent. Generation alone never enrolls or deploys
+credentials; new devices still require real-phone acceptance.
 
 ## 6. Troubleshooting
 
@@ -343,50 +270,8 @@ ssh bedrin@88.216.62.157 'sudo ss -lntp | grep -E ":(80|443|10000) "'
 
 HTTPS must validate without `-k` and return HTTP/2 200; port 10000 must appear **only** on `127.0.0.1`. Certificate issuance requires inbound 80/443 and outbound ACME connectivity. An HTTPS check alone does not test the VPN.
 
-Export the complete Cherry profile on the Mac after deploying its UUID. Dependencies and QR/clipboard import steps are the same as sections 5.1–5.3. These commands create a private link file and PNG outside Git; no REALITY keys, short IDs or manual phone fields are needed.
-
-```bash
-VPN_DEVICE=iphone  # Change to android for that device's separate Cherry UUID.
-VPN_PROFILE_DIR="$HOME/Library/Application Support/bedrin-vpn"
-(
-  set +x
-  set -euo pipefail
-  umask 077
-  STEP='creating the profile directory'
-  trap 'printf "Profile export failed while %s.\n" "$STEP" >&2' ERR
-  mkdir -p "$VPN_PROFILE_DIR"
-  chmod 700 "$VPN_PROFILE_DIR"
-  STEP='decrypting secrets/cherry.sops.yml'
-  SECRETS="$(sops decrypt --output-type json secrets/cherry.sops.yml)"
-  STEP="reading the UUID for $VPN_DEVICE (check its email and non-empty id in SOPS)"
-  UUID="$(printf '%s' "$SECRETS" | jq -er --arg device "$VPN_DEVICE" '.xray_clients[] | select(.email == $device) | .id | select(length > 0)')"
-  STEP='reading the Cherry inventory settings'
-  DOMAIN="$(yq -er '.cherry_domain' inventory/group_vars/cherry.yml)"
-  XHTTP_PATH="$(yq -er '.xray_xhttp_path' inventory/group_vars/cherry.yml)"
-  test -n "$DOMAIN"
-  test -n "$XHTTP_PATH"
-  STEP='building the VLESS link'
-  LINK="$(jq -nr --arg id "$UUID" --arg domain "$DOMAIN" --arg path "$XHTTP_PATH" --arg name "Cherry-$VPN_DEVICE" '
-    {encryption:"none", security:"tls", sni:$domain, alpn:"h2", fp:"chrome", type:"xhttp", path:$path, mode:"auto"}
-    | to_entries | map(.key + "=" + (.value | @uri)) | join("&")
-    | "vless://\($id)@\($domain):443?\(.)#\($name | @uri)"
-  ')"
-  STEP='writing the profile TXT and QR PNG files'
-  printf '%s\n' "$LINK" > "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt"
-  printf '%s' "$LINK" | qrencode -s 8 -o "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
-  chmod 600 "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
-  printf 'Created:\n%s\n%s\n' "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt" "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
-)
-```
-
-The export reports the failed step without printing credentials. After it prints both created paths, open the QR code or copy the link in the same terminal:
-
-```bash
-open "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.png"
-pbcopy < "$VPN_PROFILE_DIR/cherry-$VPN_DEVICE.txt"
-```
-
-In **both Happ and Shadowrocket**, scan the QR in the app or import the copied `vless://` link, select Cherry, connect and browse websites. Open `https://api.ipify.org` through the phone VPN: acceptance requires **`88.216.62.157`** in both apps. Server/client compatibility remains unverified until these real phone tests; the profile supplies TLS, SNI, HTTP/2 and XHTTP automatically, with no Vision flow.
+Cherry is included in the same individualized offline package described in
+[CLIENTS.md](CLIENTS.md); use its Cherry card for import and connection checks.
 
 Troubleshoot on Cherry: `sudo systemctl status bedrin-vpn-cherry`; `sudo journalctl -u bedrin-vpn-cherry -n 50`; `sudo docker compose -f /opt/bedrin-vpn-cherry/compose.yml logs --tail 50 caddy xray`. Stop/roll back the new endpoint with `sudo systemctl disable --now bedrin-vpn-cherry`; retain certificate volumes. For later updates restore the last working Cherry config/credentials and rerun its playbook. Netcup is independent and unchanged.
 

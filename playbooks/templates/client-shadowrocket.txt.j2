@@ -1,0 +1,9 @@
+{# Native authority and names follow the owner's sanitized working Share export.
+   Its Om... prefix decodes to ':' before UUID; do not substitute a standard URL. #}
+{% set params = {'path': item.path, 'remarks': item.name ~ '-' ~ device, 'obfs': 'xhttp', 'tls': '1', 'peer': item.sni, 'udp': '1', 'mode': 'auto', 'fingerprint': 'Chrome140'} %}
+{% if item.security == 'reality' %}
+{% set _ = params.update({'pbk': item.public_key, 'sid': item.short_id}) %}
+{% else %}
+{% set _ = params.update({'alpn': 'h2'}) %}
+{% endif %}
+vless://{{ (':' ~ item.uuid ~ '@' ~ item.host ~ ':' ~ item.port) | b64encode }}?{% for key, value in params.items() %}{{ key }}={{ value | urlencode }}{{ '&' if not loop.last else '' }}{% endfor %}

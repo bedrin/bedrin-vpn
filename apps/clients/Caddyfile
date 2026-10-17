@@ -1,0 +1,33 @@
+# Opt-in wrapper around the EXISTING public Caddy routes. No new proxy/service.
+import /etc/caddy/warpgate.Caddyfile
+
+connect.kudyablik.eu {
+	root * /srv/connect
+	encode zstd gzip
+	log {
+		output discard
+	}
+	header {
+		Referrer-Policy no-referrer
+		Cache-Control "no-store"
+		X-Content-Type-Options nosniff
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Strict-Transport-Security "max-age=31536000"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self' https://api.ipify.org; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'; worker-src 'none'"
+		-Server
+	}
+	@bundle path_regexp ^/invitations/[A-Za-z0-9_-]{32}\.bin$
+	handle @bundle {
+		header Content-Type application/octet-stream
+		file_server
+	}
+	@frontend path / /index.html /portal.css /portal.js
+	handle @frontend {
+		file_server
+	}
+	# No listing, SPA fallback or access to accidental delivery/configuration files.
+	handle {
+		respond 404
+	}
+}

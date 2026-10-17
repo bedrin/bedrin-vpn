@@ -35,7 +35,7 @@ services:
         ipv4_address: ${AMNEZIAWG_IP:-172.30.254.18}
     # Deliberately no ports. Public UDP activation is a separate reviewed change.
     healthcheck:
-      test: [CMD-SHELL, 'test -S /run/amneziawg/awg0.sock && test "$$(awg show awg0 listen-port)" = 585 && test "$$(cat /sys/class/net/awg0/mtu)" = 1200']
+      test: [CMD-SHELL, 'test -S /run/amneziawg/awg0.sock && test "$$(awg show awg0 listen-port)" = 585 && test "$$(cat /sys/class/net/awg0/mtu)" = 1280']
       interval: 30s
       timeout: 5s
       retries: 3

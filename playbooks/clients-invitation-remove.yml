@@ -1,0 +1,46 @@
+---
+# Removal of ONE published ciphertext, not revocation of imported VPN access.
+# Never imported by any other playbook. Approval and exact ID are mandatory.
+- name: Remove one separately approved published invitation
+  hosts: ovh
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Require exact-ID approval before any remote contact
+      ansible.builtin.assert:
+        that:
+          - clients_invitation_removal_approved | default(false) | bool
+          - inventory_hostname == 'apps-ovh'
+          - clients_invitation_id | default('') is string
+          - clients_invitation_id | default('') | length == 32
+          - clients_invitation_id | default('') is match('^[A-Za-z0-9_-]{32}$')
+        fail_msg: Separately approve removal of one opaque invitation ID only.
+
+  tasks:
+    - name: Refuse redirected invitation directories
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - /var/lib/bedrin-infra/connect
+        - /var/lib/bedrin-infra/connect/invitations
+        - "/var/lib/bedrin-infra/connect/invitations/{{ clients_invitation_id }}.bin"
+      register: removal_paths
+
+    - name: Require real directories and a single file or missing target
+      ansible.builtin.assert:
+        that:
+          - not (removal_paths.results[0].stat.islnk | default(false))
+          - not (removal_paths.results[1].stat.islnk | default(false))
+          - >-
+            not removal_paths.results[0].stat.exists or
+            removal_paths.results[0].stat.isdir | default(false)
+          - >-
+            not removal_paths.results[1].stat.exists or
+            removal_paths.results[1].stat.isdir | default(false)
+          - not (removal_paths.results[2].stat.isdir | default(false))
+
+    - name: Remove only the approved ciphertext without restarting services
+      ansible.builtin.file:
+        path: "/var/lib/bedrin-infra/connect/invitations/{{ clients_invitation_id }}.bin"
+        state: absent

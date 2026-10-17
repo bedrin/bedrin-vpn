@@ -20,7 +20,7 @@ for _ in {1..50}; do
 done
 awg setconf awg0 <(awg-quick strip /config/awg0.conf)
 ip address add 10.203.60.1/24 dev awg0
-ip link set awg0 mtu 1200 up
+ip link set awg0 mtu 1280 up
 iptables -P FORWARD DROP
 iptables -A FORWARD -i awg0 -o eth0 -s 10.203.60.0/24 -j ACCEPT
 iptables -A FORWARD -i eth0 -o awg0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT

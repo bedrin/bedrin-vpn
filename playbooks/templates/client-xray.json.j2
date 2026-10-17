@@ -1,0 +1,23 @@
+{
+  "remarks": {{ (item.name ~ '-' ~ device) | to_json }},
+  "log": {"loglevel": "none"},
+  "inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808,
+    "protocol": "socks", "settings": {"auth": "noauth", "udp": true}}],
+  "outbounds": [{
+    "tag": "proxy", "protocol": "vless",
+    "settings": {"vnext": [{"address": {{ item.host | to_json }}, "port": {{ item.port }},
+      "users": [{"id": {{ item.uuid | to_json }}, "encryption": "none", "flow": ""}]}]},
+    "streamSettings": {
+      "network": "xhttp", "security": {{ item.security | to_json }},
+      "xhttpSettings": {"path": {{ item.path | to_json }}, "mode": "auto"},
+{% if item.security == 'reality' %}
+      "realitySettings": {"serverName": {{ item.sni | to_json }},
+        "fingerprint": {{ fingerprint | to_json }}, "publicKey": {{ item.public_key | to_json }},
+        "shortId": {{ item.short_id | to_json }}, "show": false}
+{% else %}
+      "tlsSettings": {"serverName": {{ item.sni | to_json }}, "allowInsecure": false,
+        "alpn": ["h2"], "fingerprint": {{ fingerprint | to_json }}}
+{% endif %}
+    }
+  }]
+}

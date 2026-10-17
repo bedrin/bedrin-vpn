@@ -4,7 +4,7 @@ Run live commands only in an approved maintenance window. Use
 [README](README.md) for host bootstrap/VPNs and [disaster recovery](DISASTER_RECOVERY.md)
 for data restoration. Never prune Docker volumes or overwrite initialized secrets.
 
-## AmneziaWG preparation (not deployed)
+## AmneziaWG production
 
 `playbooks/amneziawg.yml` prepares files, the dedicated bridge and unit definitions
 without enabling/starting services, loading the guard or changing Tailscale. It is
@@ -27,20 +27,15 @@ sources to `.18` before the host guard; Docker then changes them to OVH's public
 or Tailscale address. The guard permits public IPv4 via `ens3`, tower TCP3389,
 Plex TCP32000, and JetKVM TCP80/443 plus UDP to that single destination. It denies
 other home/tailnet/Docker/host access and IPv6. Conntracked replies/related ICMP
-are retained. UDP `57.131.201.160:585` is **not published**: activation requires a
-separately reviewed Compose change, policy verification and approval.
+are retained. UDP `57.131.201.160:585` is published by the existing
+`compose.override.yml`; retain that override on every Compose operation.
 
-Future tailnet changes: retain the existing rescue-console tower grant; add two
-separate grants with source `100.89.227.22/32`: destination `100.93.14.16` with
-`tcp:32000`, and destination `192.168.2.132` with `tcp:80`, `tcp:443`, `udp:*`.
-Keep OVH's identity/netfilter/stateful-filtering settings. Verify ASUS's approved
-JetKVM `/32` advertisement before separately approving `tailscale set
---accept-routes=true`. Acceptance also imports other available routes, including
-the documented Windows `192.168.2.227/32`; the guard must continue to deny them.
-Do not select an exit node or add a VPN-entry tag, whole-LAN grant or Plex SSH.
+Current approved home access follows the existing shared guard and Tailscale
+grants. Do not change either as part of onboarding or peer enrollment.
 
 Initial SOPS peers follow the existing device labels: `iphone` (`.2`) and
-`android` (`.3`), with independent keys and per-peer PSKs. Export ordinary `.conf`
+`android` (`.3`); Mother/Father use `.4`/`.5`, with independent keys and per-peer
+PSKs; `vera-ipad` uses `.6` with separate credentials. Export ordinary `.conf`
 files on the Mac, without SSH or OVH fact gathering:
 
 ```bash
@@ -50,7 +45,9 @@ ansible-playbook -i inventory/hosts.yml playbooks/amneziawg.yml --tags profiles
 
 Profiles are 0600 under `~/Library/Application Support/bedrin-infra/amneziawg/profiles`
 (directory 0700), outside Git. Import with a current 3.1-capable official iOS
-client. They use MTU 1200, public DNS through the tunnel and full IPv4 routing.
+client. New exports use MTU 1280, required for the client IPv6 address on Android,
+public DNS through the tunnel and full IPv4 routing. Server interface `awg0`,
+startup and health check also use 1280. Docker/host/Tailscale MTUs are unchanged.
 An IPv6 ULA plus `::/0` requests IPv6 capture; the server disables IPv6 and the
 guard drops it. **Real-device IPv6/DNS leak prevention is not yet verified.**
 Keep full-tunnel mode; test iOS imports, roaming, leak behavior and home services
@@ -80,12 +77,18 @@ in memory first; persist the SOPS/config change so it cannot return on restart.
 Delete the revoked local profile separately. Never log `awg showconf`, `dump`,
 header-protection/private/PSK fields or QR contents. No API/controller is needed.
 
-Before controlled startup: validate the prepared filter, load it atomically,
-verify allowed/denied source paths and unchanged Warpgate RDP, then explicitly
-start AWG. Public UDP activation and boot/reboot testing need separate approval.
-Rollback: stop/disable only `bedrin-amneziawg`, restore the reviewed previous
-shared filter and reload `bedrin-ovh-network`; retain the shared guard/Tailscale
-and all existing application networks. Never flush global firewall rules.
+For an approved peer/MTU update, back up the full current configuration, validate
+with the pinned upstream tools, and compare every existing peer/server parameter.
+Update only AWG files; preserve `compose.override.yml` and all external networks.
+A changed Compose health check requires recreating only the AWG service. Do not
+run the preparation playbook’s shared-firewall block for routine peer updates.
+Existing units attach to Compose: a direct child-container restart can exit the
+unit and trigger its cleanup. For AWG-only maintenance, use a temporary runtime
+systemd drop-in clearing `ExecStartPre` while retaining Compose validation;
+restart only AWG, then remove the drop-in and daemon-reload. This avoids reloading
+the shared guard. Never leave the maintenance override installed.
+Rollback: restore the backed-up AWG files and recreate only AWG with the same
+base/override pair. Do not load or replace the shared guard or change Tailscale.
 
 ## Current production
 
@@ -96,6 +99,8 @@ OVH `apps-ovh` / `57.131.201.160`, Ubuntu 26.04 amd64:
 | WordPress/MySQL/Caddy | `/opt/bedrin-infra/wordpress-production` | `/var/lib/bedrin-infra/wordpress-production`; `bedrin-wordpress-production` |
 | Sniffy | `/opt/bedrin-infra/sniffy` | Synthetic in-memory DB; `bedrin-sniffy` |
 | Warpgate | `/opt/bedrin-infra/warpgate` | `/var/lib/bedrin-infra/warpgate`; `bedrin-warpgate` |
+| AmneziaWG | `/opt/bedrin-infra/amneziawg` (base + public override) | `bedrin-amneziawg`; MTU 1280 |
+| Connect | `/opt/bedrin-infra/wordpress-production/connect-*` | `/var/lib/bedrin-infra/connect`; existing Caddy |
 | Shared guard | `/opt/bedrin-infra/network/filter.nft` | `bedrin-ovh-network` |
 
 WordPress 7.1.3 / PHP 8.3.35 / MySQL 8.4.11, release `20261015-media02`;

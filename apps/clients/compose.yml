@@ -1,0 +1,8 @@
+---
+# LAST opt-in overlay for the existing Caddy service. No new container.
+services:
+  caddy:
+    volumes:
+      - ${PRODUCTION_CONFIG_DIR:?}/connect.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${PRODUCTION_CONFIG_DIR:?}/warpgate.Caddyfile:/etc/caddy/warpgate.Caddyfile:ro
+      - /var/lib/bedrin-infra/connect:/srv/connect:ro

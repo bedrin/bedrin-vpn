@@ -1,0 +1,7 @@
+{% set params = {'encryption': 'none', 'security': item.security, 'sni': item.sni, 'fp': fingerprint, 'type': 'xhttp', 'path': item.path, 'mode': 'auto'} %}
+{% if item.security == 'reality' %}
+{% set _ = params.update({'pbk': item.public_key, 'sid': item.short_id}) %}
+{% else %}
+{% set _ = params.update({'alpn': 'h2'}) %}
+{% endif %}
+vless://{{ item.uuid }}@{{ item.host }}:{{ item.port }}?{% for key, value in params.items() %}{{ key }}={{ value | urlencode }}{{ '&' if not loop.last else '' }}{% endfor %}#{{ (item.name ~ '-' ~ device) | urlencode }}

@@ -53,6 +53,12 @@
       no_log: true
 
   tasks:
+    # WordPress remains the sole writer of production.env / COMPOSE_FILE.
+    # Preparing Warpgate must retain the same opt-in Caddy assets.
+    - name: Preserve the approved static-site configuration
+      ansible.builtin.import_tasks: tasks/clients-site-config.yml
+      when: clients_site_enabled | default(false) | bool
+
     - name: Ensure the shared proxy network exists independently of Warpgate
       ansible.builtin.import_tasks: tasks/ovh-proxy-network.yml
 

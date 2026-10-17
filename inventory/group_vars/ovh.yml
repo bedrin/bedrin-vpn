@@ -1,6 +1,9 @@
 ---
 # Accepted production state. Recovery/private testing must override explicitly.
 warpgate_public_enabled: true
+# Opt-in after separate website/DNS activation approval. WordPress owns the
+# complete Compose file list; both preparation paths retain these assets.
+clients_site_enabled: true
 warpgate_external_host: console.kudyablik.eu
 warpgate_external_port: 443
 # Shared by Caddy and Warpgate; provisioned independently of either application.

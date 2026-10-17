@@ -1,0 +1,35 @@
+---
+# File preparation only: callers decide whether the site is enabled.
+# No activation, production.env editing, public data deletion or VPN changes.
+- name: Require the existing public Caddy wrapper chain
+  ansible.builtin.assert:
+    that: warpgate_public_enabled | bool
+    fail_msg: The access site requires the existing public Warpgate wrapper.
+
+- name: Prepare the existing Caddy configuration directory
+  ansible.builtin.file:
+    path: "{{ clients_caddy_dir | default('/opt/bedrin-infra/wordpress-production') }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Prepare the separate static directory without touching invitations
+  ansible.builtin.file:
+    path: /var/lib/bedrin-infra/connect
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Prepare the existing-service wrapper and last Compose overlay
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../apps/clients/{{ item.src }}"
+    dest: >-
+      {{ clients_caddy_dir | default('/opt/bedrin-infra/wordpress-production') }}/{{ item.dest }}
+    owner: root
+    group: root
+    mode: '0600'
+  loop:
+    - {src: Caddyfile, dest: connect.Caddyfile}
+    - {src: compose.yml, dest: connect-compose.yml}

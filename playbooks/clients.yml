@@ -1,0 +1,425 @@
+---
+# Controller only: no production inventory, SSH, credential generation or
+# deployment.
+- name: Export private per-device profiles on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    repo: "{{ playbook_dir | dirname }}"
+    device: >-
+      {{ vpn_device
+      | default(lookup('ansible.builtin.env', 'VPN_ONBOARD_DEVICE')) }}
+    output: >-
+      {{ vpn_output
+      | default(lookup('ansible.builtin.env', 'VPN_ONBOARD_OUTPUT')) }}
+    demo: >-
+      {{ vpn_demo
+      | default(lookup('ansible.builtin.env', 'VPN_ONBOARD_DEMO',
+                       default='false'))
+      | bool }}
+    # Owner confirmed these physical devices. No SOPS renaming or rotation.
+    aliases:
+      dmitry-travel-iphone: iphone
+      olga-travel-android: android
+    credential_device: "{{ device if demo else aliases.get(device, device) }}"
+    netcup: >-
+      {{ lookup('ansible.builtin.file',
+                repo ~ '/inventory/group_vars/netcup.yml')
+      | from_yaml }}
+    cherry: >-
+      {{ lookup('ansible.builtin.file',
+                repo ~ '/inventory/group_vars/cherry.yml')
+      | from_yaml }}
+    hosts_config: >-
+      {{ lookup('ansible.builtin.file', repo ~ '/inventory/hosts.yml')
+      | from_yaml }}
+    titles:
+      dmitry-travel-iphone: Дмитрий · дорожный iPhone
+      olga-travel-android: Ольга · дорожный Android
+      vera-ipad: Вера · iPad
+      mother-android: Мама · Android
+      father-android: Папа · Android
+      iphone: Личный VPN · прежний iPhone
+      android: Личный VPN · прежний Android
+    platform: >-
+      {{ 'ios'
+      if device.endswith(('iphone', 'ipad'))
+      else 'android' }}
+    # Explicit Xray/uTLS profile with ML-KEM. Not Shadowrocket's Chrome
+    # 140 token.
+    fingerprint: hellochrome_131
+  tasks:
+    - name: Load encrypted credentials into memory only
+      community.sops.load_vars:
+        file: "{{ repo }}/secrets/{{ item }}.sops.yml"
+        name: "{{ item }}_secrets"
+      loop: [netcup, cherry, amneziawg]
+      when: not demo
+      no_log: true
+      tags: [always]
+
+    - name: Load public dummy data instead of decrypting anything
+      ansible.builtin.include_vars:
+        file: >-
+          {{ lookup('ansible.builtin.env', 'VPN_ONBOARD_DEMO_FILE',
+            default=repo ~ '/examples/clients-demo.yml') }}
+      when: demo
+      tags: [always]
+
+    - name: Report labels only, never credentials or presumed ownership
+      ansible.builtin.debug:
+        msg:
+          netcup: >-
+            {{ netcup_secrets.xray_clients
+            | map(attribute='email')
+            | list }}
+          cherry: >-
+            {{ cherry_secrets.xray_clients
+            | map(attribute='email')
+            | list }}
+          ovh: >-
+            {{ amneziawg_secrets.amneziawg_clients
+            | map(attribute='name')
+            | list }}
+          confirmed_device_mapping: "{{ aliases }}"
+      tags: [never, status]
+
+    - name: Show enrollment presence for each planned device
+      ansible.builtin.debug:
+        msg:
+          device: "{{ item }}"
+          sops_label: "{{ aliases.get(item, item) }}"
+          netcup: >-
+            {{ netcup_secrets.xray_clients
+            | selectattr('email', 'equalto', aliases.get(item, item))
+            | list
+            | length == 1 }}
+          cherry: >-
+            {{ cherry_secrets.xray_clients
+            | selectattr('email', 'equalto', aliases.get(item, item))
+            | list
+            | length == 1 }}
+          ovh: >-
+            {{ amneziawg_secrets.amneziawg_clients
+            | selectattr('name', 'equalto', aliases.get(item, item))
+            | list
+            | length == 1 }}
+      loop:
+        - dmitry-travel-iphone
+        - olga-travel-android
+        - vera-ipad
+        - mother-android
+        - father-android
+      tags: [never, status]
+
+    - name: Require a safe device identifier and a new explicit output path
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - device is match('^[a-z0-9][a-z0-9_-]{0,63}$')
+          - output.startswith('/')
+          - output == (output | realpath)
+          - not output.startswith(repo ~ '/')
+          - output != repo
+          - "'/Library/Mobile Documents/' not in output ~ '/'"
+          - "'/Library/CloudStorage/' not in output ~ '/'"
+          - "'/iCloud' not in output"
+        fail_msg: >-
+          Use a safe device name and a new absolute canonical
+          directory outside Git/cloud storage; check mode is
+          unsupported.
+
+    - name: Inspect the output and its parent without following symlinks
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop: ["{{ output }}", "{{ output | dirname }}"]
+      register: output_paths
+
+    - name: Refuse overwrites, symlinks and missing parents
+      ansible.builtin.assert:
+        that:
+          - not output_paths.results[0].stat.exists
+          - output_paths.results[1].stat.isdir | default(false)
+        fail_msg: >-
+          Choose an unused output directory under an existing
+          parent. Remove an old package explicitly before
+          regenerating.
+
+    - name: Select only exact device matches
+      ansible.builtin.set_fact:
+        netcup_clients: >-
+          {{ netcup_secrets.xray_clients
+          | selectattr('email', 'equalto', credential_device)
+          | list }}
+        cherry_clients: >-
+          {{ cherry_secrets.xray_clients
+          | selectattr('email', 'equalto', credential_device)
+          | list }}
+        awg_clients: >-
+          {{ amneziawg_secrets.amneziawg_clients
+          | selectattr('name', 'equalto', credential_device)
+          | list }}
+      no_log: true
+
+    - name: Require one identity on each server using the confirmed label
+      ansible.builtin.assert:
+        that:
+          - netcup_clients | length == 1
+          - cherry_clients | length == 1
+          - awg_clients | length == 1
+        fail_msg: >-
+          Missing or duplicate device identity. Run --tags status;
+          enrollment requires separate approval. Nothing was
+          written.
+
+    - name: Validate selected credentials without disclosing values
+      ansible.builtin.assert:
+        that:
+          - >-
+            netcup_clients[0].id
+            is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+          - >-
+            cherry_clients[0].id
+            is match('^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
+          - netcup_clients[0].id != cherry_clients[0].id
+          - >-
+            netcup_secrets.xray_reality_private_key
+            is match('^[A-Za-z0-9_-]{43}$')
+          - awg_clients[0].private_key is match('^[A-Za-z0-9+/]{43}=$')
+          - awg_clients[0].preshared_key is match('^[A-Za-z0-9+/]{43}=$')
+          - awg_clients[0].address is match('^10\.203\.60\.[0-9]{1,3}$')
+          - awg_clients[0].address.split('.')[-1] | int >= 2
+          - awg_clients[0].address.split('.')[-1] | int <= 254
+          - netcup_secrets.xray_reality_short_id is match('^[0-9a-f]{16}$')
+          - >-
+            netcup_secrets.xray_clients
+            | map(attribute='email')
+            | unique
+            | length
+            == netcup_secrets.xray_clients
+            | length
+          - >-
+            cherry_secrets.xray_clients
+            | map(attribute='email')
+            | unique
+            | length
+            == cherry_secrets.xray_clients
+            | length
+          - >-
+            netcup_secrets.xray_clients
+            | map(attribute='id')
+            | unique
+            | length
+            == netcup_secrets.xray_clients
+            | length
+          - >-
+            cherry_secrets.xray_clients
+            | map(attribute='id')
+            | unique
+            | length
+            == cherry_secrets.xray_clients
+            | length
+          - >-
+            amneziawg_secrets.amneziawg_clients
+            | map(attribute='name')
+            | unique
+            | length
+            == amneziawg_secrets.amneziawg_clients
+            | length
+          - >-
+            amneziawg_secrets.amneziawg_clients
+            | map(attribute='address')
+            | unique
+            | length
+            == amneziawg_secrets.amneziawg_clients
+            | length
+          - >-
+            amneziawg_secrets.amneziawg_clients
+            | map(attribute='private_key')
+            | unique
+            | length
+            == amneziawg_secrets.amneziawg_clients
+            | length
+          - >-
+            amneziawg_secrets.amneziawg_clients
+            | map(attribute='preshared_key')
+            | unique
+            | length
+            == amneziawg_secrets.amneziawg_clients
+            | length
+      no_log: true
+
+    # Xray's -i flag puts the server private key in process arguments. OpenSSL
+    # accepts a standard X25519 PKCS8 wrapper on stdin instead (no private
+    # file).
+    - name: Derive the REALITY public key without private command arguments
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          { printf '\060\056\002\001\000\060\005\006';
+            printf '\003\053\145\156\004\042\004\040';
+            openssl base64 -d -A; } |
+            openssl pkey -inform DER -pubout -outform DER |
+            tail -c 32 | openssl base64 -A | tr '+/' '-_' | tr -d '='
+        executable: /bin/bash
+        stdin: >-
+          {{ netcup_secrets.xray_reality_private_key
+          | replace('-', '+') | replace('_', '/') }}=
+        stdin_add_newline: false
+      register: reality_key
+      changed_when: false
+      no_log: true
+
+    - name: Assemble Xray connection data in memory
+      ansible.builtin.set_fact:
+        connections:
+          - name: Netcup
+            host: >-
+              {{ '192.0.2.10'
+              if demo
+              else hosts_config.all.children.netcup.hosts[
+                'vpn-netcup'].ansible_host }}
+            port: "{{ netcup.xray_port }}"
+            uuid: "{{ netcup_clients[0].id }}"
+            security: reality
+            sni: "{{ netcup.xray_reality_server_name }}"
+            path: "{{ netcup.xray_xhttp_path }}"
+            public_key: "{{ reality_key.stdout | trim }}"
+            short_id: "{{ netcup_secrets.xray_reality_short_id }}"
+          - name: Cherry
+            host: >-
+              {{ 'cherry.example.invalid'
+              if demo
+              else cherry.cherry_domain }}
+            port: 443
+            uuid: "{{ cherry_clients[0].id }}"
+            security: tls
+            sni: >-
+              {{ 'cherry.example.invalid'
+              if demo
+              else cherry.cherry_domain }}
+            path: "{{ cherry.xray_xhttp_path }}"
+      no_log: true
+
+    - name: Protect the new package directory
+      ansible.builtin.file:
+        path: "{{ output }}"
+        state: directory
+        mode: '0700'
+
+    - name: Export sensitive files without logging contents or diffs
+      no_log: true
+      diff: false
+      block:
+        - name: Render exact Xray JSON for a file import in Happ
+          ansible.builtin.template:
+            src: client-xray.json.j2
+            dest: "{{ output }}/{{ item.name | lower }}-{{ device }}.json"
+            mode: '0600'
+            validate: xray run -test -config %s
+          loop: "{{ connections }}"
+
+        - name: Render Xray share links for Happ clipboard and QR trials
+          ansible.builtin.copy:
+            content: >-
+              {{ lookup('ansible.builtin.template', 'client-vless.txt.j2') }}
+            dest: "{{ output }}/{{ item.name | lower }}-{{ device }}.txt"
+            mode: '0600'
+          loop: "{{ connections }}"
+
+        - name: Encode Xray links without using command arguments for payloads
+          ansible.builtin.command:
+            argv: [qrencode, -8, -l, M, -s, '8', -m, '4', -o, "{{ output }}/{{
+              item.name | lower }}-{{ device }}.png"]
+            stdin: >-
+              {{ lookup('ansible.builtin.template', 'client-vless.txt.j2')
+              | trim }}
+            stdin_add_newline: false
+          loop: "{{ connections }}"
+          changed_when: true
+
+        - name: Render the Shadowrocket dialect from the owner's export
+          ansible.builtin.copy:
+            content: >-
+              {{ lookup('ansible.builtin.template',
+                        'client-shadowrocket.txt.j2') }}
+            dest: >-
+              {{ output }}/{{ item.name | lower }}-{{ device }}-shadowrocket.txt
+            mode: '0600'
+          loop: "{{ connections }}"
+
+        - name: Encode Shadowrocket links separately from Happ links
+          ansible.builtin.command:
+            argv: [qrencode, -8, -l, M, -s, '8', -m, '4', -o, "{{ output }}/{{
+              item.name | lower }}-{{ device }}-shadowrocket.png"]
+            stdin: >-
+              {{ lookup('ansible.builtin.template',
+                        'client-shadowrocket.txt.j2')
+              | trim }}
+            stdin_add_newline: false
+          loop: "{{ connections }}"
+          changed_when: true
+
+        - name: Reuse the existing AWG client template for this device only
+          ansible.builtin.template:
+            src: amneziawg-client.conf.j2
+            # Native AWG tunnel names must be short; identity
+            # remains in the keys.
+            dest: "{{ output }}/ovh-family.conf"
+            mode: '0600'
+          vars:
+            amneziawg_header_protection_key: >-
+              {{ amneziawg_secrets.amneziawg_header_protection_key }}
+            amneziawg_server_public_key: >-
+              {{ amneziawg_secrets.amneziawg_server_public_key }}
+          loop: "{{ awg_clients }}"
+
+        - name: Make the public demo AWG endpoint non-production too
+          ansible.builtin.lineinfile:
+            path: "{{ output }}/ovh-family.conf"
+            regexp: '^Endpoint = '
+            line: 'Endpoint = 192.0.2.30:585'
+            mode: '0600'
+          when: demo
+
+        - name: Reuse the AWG QR exporter with the explicit protected directory
+          ansible.builtin.command:
+            argv:
+              - bash
+              - "{{ repo }}/apps/amneziawg/export-profile.sh"
+              - family
+              - "{{ output }}"
+          changed_when: true
+
+        - name: Find only this package's files without interpreting path globs
+          ansible.builtin.find:
+            paths: ["{{ output }}"]
+            recurse: false
+            file_type: file
+          register: generated_files
+
+        - name: Protect every generated file including qrencode output
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            mode: '0600'
+          loop: "{{ generated_files.files }}"
+
+      rescue:
+        - name: Remove this new incomplete package after a failed export
+          ansible.builtin.file:
+            path: "{{ output }}"
+            state: absent
+        - name: Report failure without credentials
+          ansible.builtin.fail:
+            msg: >-
+              Export failed; the incomplete package was removed.
+              Check local xray/qrencode, SOPS and CLIENTS.md.
+
+    - name: Report the private local profile directory only
+      ansible.builtin.debug:
+        msg: >-
+          Profiles exported to {{ output }}. No server was contacted.
+          See CLIENTS.md for encrypted portal/PDF packaging.

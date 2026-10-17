@@ -18,7 +18,9 @@
       ([wordpress_deploy_dir ~ '/images-offline.yml']
        if wordpress_offline_images | bool else []) +
       ([wordpress_deploy_dir ~ '/warpgate-compose.yml']
-       if warpgate_public_enabled | bool else []) }}
+       if warpgate_public_enabled | bool else []) +
+      ([wordpress_deploy_dir ~ '/connect-compose.yml']
+       if clients_site_enabled | default(false) | bool else []) }}
 
   pre_tasks:
     - name: Require the provisioned OVH host and an explicit immutable release
@@ -29,6 +31,7 @@
           - ansible_facts['distribution_version'] == '26.04'
           - ansible_facts['architecture'] == 'x86_64'
           - warpgate_public_enabled is defined
+          - not (clients_site_enabled | default(false) | bool) or warpgate_public_enabled | bool
           - wordpress_release_id | default('') is match('^[a-zA-Z0-9][a-zA-Z0-9._-]+$')
           - wordpress_release_sha256 | default('') is match('^[a-f0-9]{64}$')
           - wordpress_release_archive | default('') | length > 0
@@ -255,6 +258,12 @@
           loop:
             - {src: public.Caddyfile, dest: warpgate.Caddyfile}
             - {src: public-compose.yml, dest: warpgate-compose.yml}
+
+    - name: Preserve the approved static-site overlay on ordinary preparations
+      ansible.builtin.import_tasks: tasks/clients-site-config.yml
+      vars:
+        clients_caddy_dir: "{{ wordpress_deploy_dir }}"
+      when: clients_site_enabled | default(false) | bool
 
     - name: Install separate production paths for Compose
       ansible.builtin.copy:
