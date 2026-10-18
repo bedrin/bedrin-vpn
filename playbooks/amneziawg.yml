@@ -1,6 +1,6 @@
 ---
 # Preparation only. --tags profiles exports locally without gathering OVH facts.
-- name: Prepare the unpublished OVH AmneziaWG endpoint
+- name: Prepare the OVH AmneziaWG endpoint without activation
   hosts: ovh
   become: true
   gather_facts: false
@@ -78,6 +78,7 @@
               - amneziawg_subnet == '172.30.254.16/29'
               - amneziawg_gateway == '172.30.254.17'
               - amneziawg_ip == '172.30.254.18'
+              - amneziawg_public_enabled is defined
 
         - name: Verify existing Compose without installing packages
           ansible.builtin.command: docker compose version
@@ -187,7 +188,7 @@
             mode: '0700'
             validate: /bin/bash -n %s
 
-        - name: Validate and copy the unpublished Compose project
+        - name: Validate and copy the private base Compose project
           ansible.builtin.copy:
             src: "{{ playbook_dir }}/../apps/amneziawg/compose.yml"
             dest: "{{ amneziawg_deploy_dir }}/compose.yml"
@@ -197,6 +198,38 @@
             validate: >-
               docker compose --env-file {{ amneziawg_deploy_dir }}/compose.env
               --file %s config --quiet
+
+        - name: Preserve the accepted public UDP binding when explicitly enabled
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../apps/amneziawg/public-compose.yml"
+            dest: "{{ amneziawg_deploy_dir }}/compose.override.yml"
+            owner: root
+            group: root
+            mode: '0600'
+            validate: >-
+              docker compose --env-file {{ amneziawg_deploy_dir }}/compose.env
+              --file {{ amneziawg_deploy_dir }}/compose.yml --file %s config --quiet
+          when: amneziawg_public_enabled | bool
+
+        - name: Remove the public overlay for explicitly private preparation
+          ansible.builtin.file:
+            path: "{{ amneziawg_deploy_dir }}/compose.override.yml"
+            state: absent
+          when: not (amneziawg_public_enabled | bool)
+
+        - name: Validate the complete effective Compose configuration without activation
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-directory
+              - "{{ amneziawg_deploy_dir }}"
+              - --env-file
+              - "{{ amneziawg_deploy_dir }}/compose.env"
+              - config
+              - --quiet
+          changed_when: false
+          when: not ansible_check_mode
 
         - name: Resolve the existing trusted administrator for the shared guard
           ansible.builtin.getent:

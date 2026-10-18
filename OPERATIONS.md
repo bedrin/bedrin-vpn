@@ -1,8 +1,94 @@
 # Operations
 
 Run live commands only in an approved maintenance window. Use
-[README](README.md) for host bootstrap/VPNs and [disaster recovery](DISASTER_RECOVERY.md)
-for data restoration. Never prune Docker volumes or overwrite initialized secrets.
+[disaster recovery](DISASTER_RECOVERY.md) for host bootstrap/data restoration and
+[architecture](ARCHITECTURE.md) for network policy. Never prune Docker volumes or overwrite initialized secrets.
+
+## Controller setup and VPS maintenance
+
+Run local commands from this repository on the Mac. Restore the **existing** age
+identity separately; do not generate a replacement when recovering current SOPS.
+For a genuinely new infrastructure identity only, `age-keygen -o FILE` creates
+one; back it up independently before encrypting anything to its public recipient.
+
+```bash
+brew install ansible age sops xray yamllint ansible-lint
+ansible-galaxy collection install -r requirements.yml -p "$HOME/.ansible/collections"
+export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --syntax-check
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --list-hosts
+ansible-lint --offline playbooks/site.yml
+git diff --check
+```
+
+Install collections before offline lint. `community.sops.load_vars` decrypts on
+this Mac, never on a VPS. Use `SOPS_EDITOR='code --wait' sops edit FILE` after
+installing VS Code's `code` shell command; save and close the temporary tab to
+reencrypt. Never use plaintext `--extra-vars @secrets/...` or dump decrypted vars.
+For Netcup, REALITY `PrivateKey` is server-only; the upstream `Password/PublicKey`
+is the client's `pbk`. UUID and short ID belong in that server's SOPS/client
+settings. Preserve existing values; new-device enrollment belongs in CLIENTS.
+
+Read-only SSH/sudo check (still needs approved host access):
+
+```bash
+ansible -i inventory/hosts.yml all -b -m ansible.builtin.command -a 'id -u'
+```
+
+After **deployment approval**, select one host; never use an all-host run for
+recovery. These reapply host/VPN configuration; OVH applications are separate:
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit vpn-netcup
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit vpn-cherry
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml --limit apps-ovh
+# Only after one-server acceptance and approval for all three:
+ansible-playbook -i inventory/hosts.yml playbooks/site.yml
+```
+
+`playbooks/tasks/docker.yml` installs distribution packages (`docker-cli`/
+`docker-compose` on Debian, `docker-compose-v2` on Ubuntu). Ordinary runs use
+`docker_package_state:present`; no host version holds. Explicit maintenance may
+use `-e docker_package_state=latest`, first on Netcup, then other approved hosts.
+OS maintenance uses standard APT, for example:
+
+```bash
+ansible -i inventory/hosts.yml all --limit vpn-netcup -b \
+  -m ansible.builtin.apt -a 'upgrade=safe update_cache=true'
+```
+
+Package maintenance may restart Docker/services. Check reboot requirements and
+schedule separately; it does not upgrade the OS release or container contents.
+Container version/digest pins are deliberate: validate, deploy one VPS, test its
+VPN before extending. Routine application playbooks are separate from `site.yml`.
+Even `--check` can contact hosts and run `check_mode:false` tasks; review source
+and obtain approval before using it, rather than treating it as an offline check.
+
+## Netcup and Cherry
+
+Persistent paths, image versions and ports are in INVENTORY. After approving a
+change, their individual playbooks are `playbooks/netcup.yml --limit vpn-netcup`
+and `playbooks/cherry.yml --limit vpn-cherry`, with `-i inventory/hosts.yml`.
+Both decrypt/render Xray on the controller, validate with upstream Xray on the
+selected VPS, and deploy through systemd.
+They do not change SSH, DNS or host firewall. Cherry requires public TCP80/443
+for ACME; preserve `bedrin-vpn-cherry_caddy_data`, never `down -v`.
+
+Read-only native configuration/status checks, then real client acceptance:
+
+```bash
+ssh bedrin@159.195.124.38 'sudo systemctl status bedrin-vpn --no-pager; sudo docker exec bedrin-vpn-xray-1 xray run -test -config /etc/xray/config.json'
+ssh bedrin@88.216.62.157 'sudo systemctl status bedrin-vpn-cherry --no-pager; sudo ss -lntp'
+curl --fail --http2 -I https://direct.kudyablik.eu/
+```
+
+Expect Netcup public443; Cherry public443/80 and backend **only127.0.0.1:10000**.
+HTTP200 alone is not a VPN test. Their systemd units attach to Compose; restarting
+the unit can recreate the project. For approved endpoint shutdown use
+`systemctl disable --now bedrin-vpn` or `bedrin-vpn-cherry` on the selected host;
+keep SSH/provider access. Roll back by restoring that host's known-good config
+and SOPS/image pin, validating, then deploying only that host; preserve certs.
+Do not reuse UUIDs between Xray servers or replace working phone profiles first.
 
 ## AmneziaWG production
 
@@ -28,7 +114,13 @@ or Tailscale address. The guard permits public IPv4 via `ens3`, tower TCP3389,
 Plex TCP32000, and JetKVM TCP80/443 plus UDP to that single destination. It denies
 other home/tailnet/Docker/host access and IPv6. Conntracked replies/related ICMP
 are retained. UDP `57.131.201.160:585` is published by the existing
-`compose.override.yml`; retain that override on every Compose operation.
+`compose.override.yml`; retain that override on every production Compose operation.
+The exact file is managed from `apps/amneziawg/public-compose.yml` when
+`amneziawg_public_enabled:true` (normal OVH inventory). Explicit private/recovery
+preparation uses `-e '{"amneziawg_public_enabled":false}'`, removing only this
+overlay. Base Compose remains unpublished. Preparation validates the effective
+configuration but never starts/recreates AWG; changing files on an existing host
+does not change its running port binding until separately approved activation.
 
 Current approved home access follows the existing shared guard and Tailscale
 grants. Do not change either as part of onboarding or peer enrollment.
@@ -105,11 +197,14 @@ OVH `apps-ovh` / `57.131.201.160`, Ubuntu 26.04 amd64:
 
 WordPress 7.1.3 / PHP 8.3.35 / MySQL 8.4.11, release `20261015-media02`;
 Sniffy 3.1.14; Caddy 2.11.7; Warpgate 0.29.2. Digests are pinned in Compose.
-One public Caddy serves blog apex/www, `demo.sniffy.io` and `console.kudyablik.eu`.
+One public Caddy serves blog apex/www, `demo.sniffy.io`, `console.kudyablik.eu`
+and `connect.kudyablik.eu`.
 Warpgate has no published/native protocol ports; use **https://console.kudyablik.eu/@warpgate**.
 WordPress/MySQL/Sniffy cannot join its proxy bridge or read its data/secrets.
 Application logs use `json-file`, 10m × three files. No extra backup service.
-Warpgate is running but **boot-disabled**; enablement and reboot need separate approval.
+All four application units and the shared guard are **boot-enabled**, verified
+18 October2026. Controlled OVH reboot tests **previously passed**; the audit did
+not repeat them. Full disaster recovery remains a separate, unrehearsed operation.
 
 ## Prepare and deploy
 
@@ -169,25 +264,48 @@ No `trusted_proxies`: Caddy replaces client XFF, fixes forwarded host/proto and
 removes Forwarded/X-Real-IP. The guard blocks direct backend access except trusted
 root/`bedrin` recovery. WebSockets use Caddy's normal reverse proxy.
 
-After preparation, in an OVH root shell validate without touching live certificate data:
+WordPress writes the **complete** `COMPOSE_FILE` to `production.env`: base,
+Warpgate overlay, then Connect overlay. Both normal WordPress/Warpgate preparation
+paths retain the Connect wrapper/mounts when `clients_site_enabled:true` in OVH
+inventory. Do not manually append overlays or run bare `docker compose -f
+compose.yml up` against this shared project. The root wrapper imports Warpgate,
+which imports the blog/demo configuration. Separate publication/removal of
+invitation ciphertext remains in CLIENTS; it is not part of this audit.
+
+Read-only checks on OVH (adapt parses configuration; it is not a full TLS or
+application acceptance test):
 
 ```bash
 P=/opt/bedrin-infra/wordpress-production
-docker compose --project-directory "$P" --env-file "$P/production.env" config --quiet
+sudo docker compose --project-directory "$P" --env-file "$P/production.env" config --quiet
+sudo docker exec bedrin-wordpress-production-caddy-1 caddy adapt \
+  --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+```
+
+Before an **approved activation**, validate the candidate in an isolated native
+Caddy invocation with temporary certificate directories, no network and all
+wrapper/pin/static mounts. Do not use the old Warpgate-only mount list for a
+Connect-enabled candidate:
+
+```bash
+# OVH root shell; creates a short-lived validation container, not read-only audit.
+P=/opt/bedrin-infra/wordpress-production
 docker run --rm --pull=never --network none --read-only --tmpfs /data --tmpfs /config \
   --env-file "$P/production.env" \
-  -v "$P/warpgate.Caddyfile:/etc/caddy/Caddyfile:ro" \
+  -v "$P/connect.Caddyfile:/etc/caddy/Caddyfile:ro" \
+  -v "$P/warpgate.Caddyfile:/etc/caddy/warpgate.Caddyfile:ro" \
   -v "$P/Caddyfile:/etc/caddy/wordpress.Caddyfile:ro" \
-  -v "$P/warpgate.crt:/etc/caddy/warpgate.crt:ro" --entrypoint caddy \
+  -v "$P/warpgate.crt:/etc/caddy/warpgate.crt:ro" \
+  -v /var/lib/bedrin-infra/connect:/srv/connect:ro --entrypoint caddy \
   caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f \
   validate --config /etc/caddy/Caddyfile --adapter caddyfile
-# Then recreate ONLY Caddy; retain /var/lib/bedrin-infra/wordpress-production/caddy.
+# Only after validation/review, recreate ONLY Caddy; retain its /data.
 docker compose --project-directory "$P" --env-file "$P/production.env" up -d --no-deps --pull never caddy
 ```
 
-Validation is isolated from live networks and certificate data. For verified
-offline recovery use the preserved `bedrin-dr:caddy-2.11.7` alias instead.
-Never use `compose down` to update the shared proxy.
+For offline recovery use preserved `bedrin-dr:caddy-2.11.7` instead. Never use
+`compose down` to update the shared proxy. Verify blog, demo, console and Connect
+afterward; preserve the previous wrapper/overlays/environment as rollback.
 
 ## Status, logs and safe restarts
 
@@ -224,12 +342,16 @@ change: its stop affects blog, DB and Caddy. Preserve volumes, images and releas
 ## Tailscale and host guard
 
 Host Tailscale uses only `tag:rescue-console` (currently `100.89.227.22`), normal
-netfilter integration, stateful filtering **off**, no accepted DNS/subnet routes,
-exit node or Tailscale SSH. `playbooks/tailscale.yml --limit apps-ovh` installs
+netfilter integration, stateful filtering **off**, **accepted subnet routes**,
+no accepted DNS, selected exit node or Tailscale SSH. `RouteAll:true` is required
+for the approved JetKVM route. The OVH exact-IP Plex/JetKVM grants are additional
+to its rescue-console tower grant; `tailscale.json` now matches the owner-confirmed
+console export, with ASUS TCP22 retained pending separate approval. `playbooks/tailscale.yml --limit apps-ovh` installs
 without authenticating; manual authentication/recovery is in DR.
 
 The shared `inet bedrin_rescue` INPUT/FORWARD/OUTPUT hooks run at priority -10,
-before normal Docker/Tailscale rules. They preserve replies, allow Warpgate
+before normal Docker/Tailscale rules. They classify AWG `.18` on `br-awg-out` first, permitting its approved
+Plex/JetKVM/tower flows and public IPv4. They preserve replies, allow Warpgate
 `.10` on `br-rescue-out` → tower `100.78.42.51:3389/TCP`, then drop other forwarding
 into `tailscale0`. They isolate rescue bridges, allow `.2` → gateway `.1:22`, and
 limit host-originated backend access to root/`bedrin`. Tailnet grants see the OVH
@@ -246,11 +368,12 @@ Guard persistence is independent of Warpgate: its enabled oneshot has no teardow
 Warpgate/Tailscale require it, and Warpgate loads/checks it before every start.
 Docker restart policy for Warpgate is `no`. Never enable the obsolete
 `bedrin-warpgate-filter` loader. Startup gating is not detection of root deleting
-rules. Full teardown requires checking/stopping **all** consumers, including any
-future AmneziaWG, before disabling Tailscale/guard or deleting only this table.
+rules. Full teardown requires checking/stopping **all** consumers, including the active
+AmneziaWG service, before disabling Tailscale/guard or deleting only this table.
 Never flush global rules, change firewall backends or restart Docker to apply it.
-On isolation failure, restore `tailscale set --stateful-filtering=true`, preserve
-the guard, verify production and stop. Existing conntracked flows may survive.
+On isolation failure, stop and obtain incident-action approval. Re-enabling
+Tailscale stateful filtering is a proposed containment action, not a substitute
+for the guard; it may interrupt Docker-to-tailnet traffic. Existing conntracked flows may survive.
 
 ## Targets and access
 
@@ -304,7 +427,13 @@ activation rollback is `/var/lib/bedrin-infra/rollback/warpgate-public-20261016/
 check `SHA256SUMS`; extract only selected files from `configuration.tar`. It predates
 public mode; do not overwrite current app data. Detailed restoration is in DR.
 
-DigitalOcean retirement is owner-managed separately. Preserve Droplet `53782542`
-(`bedrin.me`, `178.62.36.139`), all DNS zones and `sniffy-static-website` App Platform.
+DigitalOcean retirement is owner-managed separately. On 18 October2026 the owner
+confirmed all DO workloads powered off, DNS migrated to Cloudflare/Hover and
+`sniffy-static-website` moved to Cloudflare. Do not restart Droplet `53782542`
+(`178.62.36.139`) or treat DO DNS/App Platform as active dependencies. Preserve
+verified recovery archives before separately approved deletion; retained resources
+and remaining billing still need confirmation. Active domain auto-renewal is
+enabled everywhere per owner. Legacy apex/`mail.bedrin.me` A records still point
+to the old DO IP and require a separate DNS review.
 Mail `admin@bedrin.me` has moved to iCloud+; do not undo email-verification DNS.
 Legacy archive requirements and recovery locations remain in DR.

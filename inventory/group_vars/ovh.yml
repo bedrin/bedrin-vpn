@@ -1,5 +1,6 @@
 ---
 # Accepted production state. Recovery/private testing must override explicitly.
+amneziawg_public_enabled: true
 warpgate_public_enabled: true
 # Opt-in after separate website/DNS activation approval. WordPress owns the
 # complete Compose file list; both preparation paths retain these assets.

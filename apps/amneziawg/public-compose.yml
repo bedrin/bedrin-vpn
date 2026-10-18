@@ -1,0 +1,7 @@
+services:
+  amneziawg:
+    ports:
+      - target: 585
+        published: '585'
+        host_ip: 57.131.201.160
+        protocol: udp
