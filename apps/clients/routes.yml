@@ -1,0 +1,19 @@
+---
+# Presentation only; backend IDs and connection settings stay unchanged.
+client_routes:
+  - backend: netcup
+    name: Фродо
+    import_name: Frodo
+    subtitle: Основной маршрут
+    description: Начни с него. Если не подключается, попробуй запасной маршрут.
+  - backend: cherry
+    name: Бильбо
+    import_name: Bilbo
+    subtitle: Запасной маршрут
+    description: Попробуй, если основной маршрут не подключается.
+  - backend: ovh
+    name: Гэндальф
+    import_name: Gandalf
+    subtitle: Альтернативный маршрут
+    description: >-
+      Другой протокол — AmneziaWG 3.1. Попробуй, если первые два не подходят.

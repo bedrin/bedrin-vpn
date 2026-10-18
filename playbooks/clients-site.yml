@@ -26,6 +26,8 @@
         recurse: true
         hidden: true
         file_type: any
+        get_checksum: true
+        checksum_algorithm: sha256
       delegate_to: localhost
       become: false
       register: public_source
@@ -81,11 +83,53 @@
             (lookup('ansible.builtin.file',
               playbook_dir ~ '/../apps/clients/' ~ item.item,
               rstrip=false) | hash('sha256'))
-      loop: "{{ common_assets.results }}"
+      loop: "{{ common_assets.results | default([]) }}"
+
+    - name: Require an existing static site for publication
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop: ["{{ clients_site_dir }}", "{{ clients_site_dir }}/invitations"]
+      when: clients_site_publication_only | default(false) | bool
+      register: existing_static_site
+
+    - name: Refuse initializing or following symlinks in publication-only mode
+      ansible.builtin.assert:
+        that:
+          - item.stat.isdir | default(false)
+          - not (item.stat.islnk | default(false))
+      loop: "{{ existing_static_site.results | default([]) }}"
+      when: clients_site_publication_only | default(false) | bool
+
+    - name: Inspect only the exact invitation destinations before publication
+      ansible.builtin.stat:
+        path: "{{ clients_site_dir }}/invitations/{{ item.path | basename }}"
+        follow: false
+        checksum_algorithm: sha256
+      loop: >-
+        {{ public_source.files | selectattr('path', 'search',
+          '/invitations/[A-Za-z0-9_-]{32}\.bin$') | list }}
+      register: existing_invitations
+      no_log: true
+
+    - name: Refuse replacing a different existing invitation ciphertext
+      ansible.builtin.assert:
+        that:
+          - >-
+            not item.stat.exists or
+            (item.stat.isreg | default(false) and
+             not (item.stat.islnk | default(false)) and
+             item.stat.checksum | default('') == item.item.checksum)
+        fail_msg: >-
+          A different ciphertext already exists for this ID. Preserve it;
+          regeneration is not permission to overwrite a live invitation.
+      loop: "{{ existing_invitations.results }}"
+      no_log: true
 
   tasks:
     - name: Prepare the same static-site assets as the ordinary deployment paths
       ansible.builtin.import_tasks: tasks/clients-site-config.yml
+      when: not (clients_site_publication_only | default(false) | bool)
 
     - name: Copy reviewed assets and ciphertext without deleting invitations
       ansible.builtin.copy:

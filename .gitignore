@@ -2,7 +2,9 @@
 .ansible/
 *.retry
 .venv/
-# Private keys must stay outside this repository.
+# Local sensitive client deliveries; ignored files are not backups.
+/.private/
+# Source identity keys stay outside the repository; deliveries use .private/.
 *.pem
 *.key
 id_rsa

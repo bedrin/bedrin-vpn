@@ -1,0 +1,8 @@
+---
+# Nonsecret display metadata only. Each device gets independent credentials.
+# These are examples, not approved enrollments or an enforced access group.
+devices:
+  - id: example-travel-android
+    name: Пример
+  - id: example-travel-iphone
+    name: Пример

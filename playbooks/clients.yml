@@ -8,6 +8,9 @@
   become: false
   vars:
     repo: "{{ playbook_dir | dirname }}"
+    client_routes: >-
+      {{ (lookup('ansible.builtin.file', repo ~ '/apps/clients/routes.yml')
+      | from_yaml).client_routes }}
     device: >-
       {{ vpn_device
       | default(lookup('ansible.builtin.env', 'VPN_ONBOARD_DEVICE')) }}
@@ -53,7 +56,9 @@
   tasks:
     - name: Load encrypted credentials into memory only
       community.sops.load_vars:
-        file: "{{ repo }}/secrets/{{ item }}.sops.yml"
+        file: >-
+          {{ lookup('ansible.builtin.env', 'VPN_ONBOARD_SECRETS_DIR',
+                    default=repo ~ '/secrets') }}/{{ item }}.sops.yml
         name: "{{ item }}_secrets"
       loop: [netcup, cherry, amneziawg]
       when: not demo
@@ -121,14 +126,14 @@
           - device is match('^[a-z0-9][a-z0-9_-]{0,63}$')
           - output.startswith('/')
           - output == (output | realpath)
-          - not output.startswith(repo ~ '/')
+          - not output.startswith(repo ~ '/') or output == repo ~ '/.private/deliveries' or output.startswith(repo ~ '/.private/deliveries/')
           - output != repo
           - "'/Library/Mobile Documents/' not in output ~ '/'"
           - "'/Library/CloudStorage/' not in output ~ '/'"
           - "'/iCloud' not in output"
         fail_msg: >-
           Use a safe device name and a new absolute canonical
-          directory outside Git/cloud storage; check mode is
+          directory outside Git/cloud storage or below .private/deliveries; check mode is
           unsupported.
 
     - name: Inspect the output and its parent without following symlinks
@@ -143,10 +148,29 @@
         that:
           - not output_paths.results[0].stat.exists
           - output_paths.results[1].stat.isdir | default(false)
+          - not (output_paths.results[1].stat.islnk | default(false))
+          - not (output_paths.results[1].stat.wgrp | default(false))
+          - not (output_paths.results[1].stat.woth | default(false))
         fail_msg: >-
           Choose an unused output directory under an existing
           parent. Remove an old package explicitly before
           regenerating.
+
+    - name: Inspect all existing private delivery ancestors
+      ansible.builtin.stat:
+        path: "{{ output.split('/')[: item + 1] | join('/') }}"
+        follow: false
+      loop: "{{ range(repo.split('/') | length, output.split('/') | length) | list }}"
+      when: output == repo ~ '/.private/deliveries' or output.startswith(repo ~ '/.private/deliveries/')
+      register: private_ancestors
+
+    - name: Require restrictive permissions throughout private delivery storage
+      ansible.builtin.assert:
+        that:
+          - not (item.stat.islnk | default(false))
+          - not item.stat.exists or (item.stat.isdir | default(false) and item.stat.mode == '0700')
+      loop: "{{ private_ancestors.results | default([]) }}"
+      when: output == repo ~ '/.private/deliveries' or output.startswith(repo ~ '/.private/deliveries/')
 
     - name: Select only exact device matches
       ansible.builtin.set_fact:
@@ -276,7 +300,7 @@
     - name: Assemble Xray connection data in memory
       ansible.builtin.set_fact:
         connections:
-          - name: Netcup
+          - name: "{{ client_routes[0].import_name }}"
             host: >-
               {{ '192.0.2.10'
               if demo
@@ -289,7 +313,7 @@
             path: "{{ netcup.xray_xhttp_path }}"
             public_key: "{{ reality_key.stdout | trim }}"
             short_id: "{{ netcup_secrets.xray_reality_short_id }}"
-          - name: Cherry
+          - name: "{{ client_routes[1].import_name }}"
             host: >-
               {{ 'cherry.example.invalid'
               if demo
@@ -314,6 +338,12 @@
       no_log: true
       diff: false
       block:
+        - name: Export shared presentation metadata for the portal and PDF model
+          ansible.builtin.copy:
+            content: "{{ client_routes | to_nice_json }}"
+            dest: "{{ output }}/routes.json"
+            mode: '0600'
+
         - name: Render exact Xray JSON for a file import in Happ
           ansible.builtin.template:
             src: client-xray.json.j2
@@ -393,6 +423,20 @@
               - family
               - "{{ output }}"
           changed_when: true
+
+        - name: Give the AWG file and QR their family-facing import name
+          ansible.builtin.copy:
+            src: "{{ output }}/ovh-family.{{ item }}"
+            dest: "{{ output }}/{{ client_routes[2].import_name }}.{{ item }}"
+            remote_src: true
+            mode: '0600'
+          loop: [conf, png]
+
+        - name: Remove only the temporary AWG exporter filenames
+          ansible.builtin.file:
+            path: "{{ output }}/ovh-family.{{ item }}"
+            state: absent
+          loop: [conf, png]
 
         - name: Find only this package's files without interpreting path globs
           ansible.builtin.find:

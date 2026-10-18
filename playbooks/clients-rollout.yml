@@ -1,0 +1,238 @@
+---
+# Read-only by default. Activation is separate and selected explicitly by the CLI.
+- name: Verify or activate only the selected VPN endpoint
+  hosts: netcup:cherry:ovh
+  become: true
+  gather_facts: false
+  vars:
+    rollout_store: "{{ {'vpn-netcup': 'netcup', 'vpn-cherry': 'cherry', 'apps-ovh': 'amneziawg'}[inventory_hostname] }}"
+    rollout_dir: "{{ {'netcup': '/opt/bedrin-vpn', 'cherry': '/opt/bedrin-vpn-cherry', 'amneziawg': '/opt/bedrin-infra/amneziawg'}[rollout_store] }}"
+    rollout_unit: "{{ {'netcup': 'bedrin-vpn', 'cherry': 'bedrin-vpn-cherry', 'amneziawg': 'bedrin-amneziawg'}[rollout_store] }}"
+    rollout_service: "{{ 'amneziawg' if rollout_store == 'amneziawg' else 'xray' }}"
+    rollout_config: "{{ 'awg0.conf' if rollout_store == 'amneziawg' else 'xray.json' }}"
+    rollout_compose: "{{ ['docker', 'compose'] + (['--env-file', 'compose.env'] if rollout_store == 'amneziawg' else []) }}"
+  tasks:
+    - name: Read network facts used by the existing Xray templates
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', network]
+      tags: [verify]
+
+    - name: Load the same local credential source as deployment
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/../secrets/{{ rollout_store }}.sops.yml"
+      no_log: true
+      tags: [verify]
+
+    - name: Compare the complete desired configuration without installing it
+      ansible.builtin.template:
+        src: "{{ {'netcup': 'xray.json.j2', 'cherry': 'cherry-xray.json.j2', 'amneziawg': 'amneziawg-server.conf.j2'}[rollout_store] }}"
+        dest: "{{ rollout_dir }}/{{ rollout_config }}"
+        owner: root
+        group: root
+        mode: '0600'
+      check_mode: true
+      diff: false
+      register: desired_config
+      failed_when: (desired_config.failed | default(false)) or (desired_config.changed | default(false))
+      no_log: true
+      tags: [verify]
+
+    - name: Validate the effective existing Compose configuration
+      ansible.builtin.command:
+        argv: "{{ rollout_compose + ['config', '--quiet'] }}"
+        chdir: "{{ rollout_dir }}"
+      changed_when: false
+      tags: [verify, activate]
+
+    - name: Check the existing public AWG overlay byte for byte
+      ansible.builtin.slurp:
+        src: "{{ rollout_dir }}/compose.override.yml"
+      register: public_overlay
+      when: rollout_store == 'amneziawg'
+      tags: [verify, activate]
+
+    - name: Require the accepted public UDP585 binding
+      ansible.builtin.assert:
+        that: >-
+          public_overlay.content | b64decode ==
+          lookup('ansible.builtin.file', playbook_dir ~ '/../apps/amneziawg/public-compose.yml', rstrip=false)
+      when: rollout_store == 'amneziawg'
+      tags: [verify, activate]
+
+    - name: Read the existing AWG base without changing networks or mounts
+      ansible.builtin.slurp:
+        src: "{{ rollout_dir }}/compose.yml"
+      register: awg_base
+      when: rollout_store == 'amneziawg'
+      tags: [verify, activate]
+
+    - name: Refuse activation over an unexpected AWG Compose base
+      ansible.builtin.assert:
+        that: >-
+          awg_base.content | b64decode ==
+          lookup('ansible.builtin.file', playbook_dir ~ '/../apps/amneziawg/compose.yml', rstrip=false)
+      when: rollout_store == 'amneziawg'
+      tags: [verify, activate]
+
+    - name: Restart only the selected endpoint after explicit rollout confirmation
+      tags: [never, activate]
+      block:
+        - name: Require activation approval
+          ansible.builtin.assert:
+            that: clients_rollout_activation_approved | default(false) | bool
+
+        - name: Activate Xray through its existing systemd unit
+          ansible.builtin.systemd_service:
+            name: "{{ rollout_unit }}"
+            state: restarted
+          when: rollout_store != 'amneziawg'
+
+        - name: Restart AWG without reloading the shared firewall
+          when: rollout_store == 'amneziawg'
+          block:
+            - name: Require already active dependencies to avoid starting the shared guard
+              ansible.builtin.command:
+                argv: [systemctl, is-active, docker, bedrin-ovh-network]
+              changed_when: false
+
+            - name: Verify the existing AWG firewall chain without loading policy
+              ansible.builtin.command:
+                argv: [nft, list, chain, inet, bedrin_rescue, amneziawg]
+              changed_when: false
+
+            - name: Prepare temporary runtime drop-in directory
+              ansible.builtin.file:
+                path: /run/systemd/system/bedrin-amneziawg.service.d
+                state: directory
+                mode: '0755'
+
+            - name: Retain Compose validation while skipping shared guard reload
+              ansible.builtin.copy:
+                dest: /run/systemd/system/bedrin-amneziawg.service.d/90-client-rollout.conf
+                mode: '0644'
+                content: |
+                  [Service]
+                  ExecStartPre=
+                  ExecStartPre=/usr/bin/docker compose --env-file compose.env config --quiet
+
+            - name: Restart only AWG with its current base and public override
+              ansible.builtin.systemd_service:
+                name: bedrin-amneziawg
+                daemon_reload: true
+                state: restarted
+          always:
+            - name: Remove the temporary maintenance drop-in
+              ansible.builtin.file:
+                path: /run/systemd/system/bedrin-amneziawg.service.d/90-client-rollout.conf
+                state: absent
+
+            - name: Restore the ordinary systemd startup definition
+              ansible.builtin.systemd_service:
+                daemon_reload: true
+
+    - name: Require an active unit
+      ansible.builtin.command:
+        argv: [systemctl, is-active, "{{ rollout_unit }}"]
+      changed_when: false
+      tags: [verify]
+
+    - name: Inspect leftover AWG maintenance override
+      ansible.builtin.stat:
+        path: /run/systemd/system/bedrin-amneziawg.service.d/90-client-rollout.conf
+      register: maintenance_override
+      when: rollout_store == 'amneziawg'
+      tags: [verify]
+
+    - name: Require normal AWG startup semantics after maintenance
+      ansible.builtin.assert:
+        that: not maintenance_override.stat.exists
+      when: rollout_store == 'amneziawg'
+      tags: [verify]
+
+    - name: Find the running VPN container
+      ansible.builtin.command:
+        argv: "{{ rollout_compose + ['ps', '--status', 'running', '-q', rollout_service] }}"
+        chdir: "{{ rollout_dir }}"
+      register: vpn_container
+      changed_when: false
+      failed_when: vpn_container.rc != 0 or vpn_container.stdout | length == 0
+      until: vpn_container.rc == 0 and vpn_container.stdout | length > 0
+      retries: 15
+      delay: 2
+      tags: [verify]
+
+    - name: Read container start and health without environments or logs
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, '{% raw %}{{json .State}}{% endraw %}', "{{ vpn_container.stdout }}"]
+      register: vpn_state
+      changed_when: false
+      until: >-
+        (vpn_state.stdout | from_json).Running and
+        ((vpn_state.stdout | from_json).Health.Status | default('healthy')) == 'healthy'
+      retries: 30
+      delay: 2
+      tags: [verify]
+
+    - name: Require Xray container start to follow the current configuration write
+      ansible.builtin.shell:
+        cmd: >-
+          test "$(date -d {{ (vpn_state.stdout | from_json).StartedAt | quote }} +%s%N)"
+          -ge "$(date -d "$(stat -c %y {{ (rollout_dir ~ '/' ~ rollout_config) | quote }})" +%s%N)"
+      changed_when: false
+      # AWG supports live peer updates; file mtime cannot establish runtime drift.
+      when: rollout_store != 'amneziawg'
+      tags: [verify]
+
+    - name: Wait for the Xray listener
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ xray_port | default(10000) }}"
+        timeout: 30
+      when: rollout_store != 'amneziawg'
+      tags: [verify]
+
+    - name: Verify Cherry HTTPS and its existing Caddy route
+      ansible.builtin.uri:
+        url: "https://{{ cherry_domain }}/"
+        return_content: true
+        status_code: 200
+      register: cherry_https
+      failed_when: (cherry_https.failed | default(false)) or cherry_https.content | default('') != 'Cherry VPN'
+      when: rollout_store == 'cherry'
+      tags: [verify]
+
+    - name: Inspect running AWG port and network assignment
+      ansible.builtin.command:
+        argv: [docker, inspect, --format, '{% raw %}{{json .NetworkSettings}}{% endraw %}', "{{ vpn_container.stdout }}"]
+      register: awg_network
+      changed_when: false
+      when: rollout_store == 'amneziawg'
+      tags: [verify]
+
+    - name: Preserve the public UDP binding and dedicated bridge address
+      ansible.builtin.assert:
+        that:
+          - (awg_network.stdout | from_json).Ports['585/udp'] == [{'HostIp':'57.131.201.160','HostPort':'585'}]
+          - (awg_network.stdout | from_json).Networks.keys() | list == ['bedrin-amneziawg_egress']
+          - (awg_network.stdout | from_json).Networks['bedrin-amneziawg_egress'].IPAddress == '172.30.254.18'
+      when: rollout_store == 'amneziawg'
+      tags: [verify]
+
+    - name: Read only running AWG peer public keys
+      ansible.builtin.command:
+        argv: "{{ rollout_compose + ['exec', '-T', 'amneziawg', 'awg', 'show', 'awg0', 'peers'] }}"
+        chdir: "{{ rollout_dir }}"
+      register: running_peers
+      changed_when: false
+      no_log: true
+      when: rollout_store == 'amneziawg'
+      tags: [verify]
+
+    - name: Require the exact enrolled AWG peer set
+      # This proves peer public-key membership only, not PSKs, AllowedIPs,
+      # header protection or every other running AWG parameter.
+      ansible.builtin.assert:
+        that: running_peers.stdout_lines | sort == amneziawg_clients | map(attribute='public_key') | sort
+      no_log: true
+      when: rollout_store == 'amneziawg'
+      tags: [verify]

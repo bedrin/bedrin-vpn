@@ -13,11 +13,13 @@
         fail_msg: Cherry must run Ubuntu with bedrin and passwordless sudo.
 
     - name: Load Cherry SOPS credentials on the Ansible controller
+      tags: [peers]
       community.sops.load_vars:
         file: "{{ playbook_dir }}/../secrets/cherry.sops.yml"
       no_log: true
 
     - name: Require distinct Cherry device credentials
+      tags: [peers]
       ansible.builtin.assert:
         that:
           - xray_clients | default([]) | length >= 1
@@ -28,6 +30,7 @@
       no_log: true
 
     - name: Require populated device UUIDs
+      tags: [peers]
       ansible.builtin.assert:
         that:
           - >-
@@ -67,6 +70,7 @@
         mode: '0700'
 
     - name: Validate and install Cherry Xray configuration
+      tags: [peers]
       ansible.builtin.template:
         src: cherry-xray.json.j2
         dest: /opt/bedrin-vpn-cherry/xray.json
@@ -118,6 +122,7 @@
       ansible.builtin.meta: flush_handlers
 
     - name: Ensure Cherry VPN is enabled and running
+      tags: [peers]
       ansible.builtin.systemd_service:
         name: bedrin-vpn-cherry
         daemon_reload: true

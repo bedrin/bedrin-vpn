@@ -56,7 +56,7 @@
       links: [['Shadowrocket · App Store', 'https://apps.apple.com/app/shadowrocket/id932747118'],
               ['Happ · альтернатива', 'https://apps.apple.com/app/happ-proxy-utility/id6504287215'],
               ['AmneziaWG · App Store', 'https://apps.apple.com/app/amneziawg/id6478942365']],
-      note: 'Shadowrocket: iOS 13+. Happ и AmneziaWG: iOS 15+. Нужна версия AWG 3.1. Доступность зависит от региона App Store. iPad настраивает родитель.',
+      note: 'Shadowrocket: iOS 13+. Happ и AmneziaWG: iOS 15+. Нужна версия AWG 3.1. Доступность зависит от региона App Store.',
     },
     android: {
       app: 'Happ', client: 'happ',
@@ -64,20 +64,20 @@
               ['Happ · официальный APK', 'https://github.com/Happ-proxy/happ-android/releases/latest'],
               ['AmneziaWG · Google Play', 'https://play.google.com/store/apps/details?id=org.amnezia.awg'],
               ['AmneziaWG · официальный APK', 'https://github.com/amnezia-vpn/amneziawg-android/releases/latest']],
-      note: 'Без Google Play: используй только указанные официальные APK. Разреши установку для браузера, затем отключи это разрешение. APK обновляются вручную. Для OVH нужна поддержка AWG 3.1.',
+      note: 'Без Google Play: используй только указанные официальные APK. Разреши установку для браузера, затем отключи это разрешение. APK обновляются вручную. Для альтернативного маршрута нужна поддержка AWG 3.1.',
     },
     windows: {
       app: 'Happ', client: 'happ',
       links: [['Happ · Windows', 'https://github.com/Happ-proxy/happ-desktop/releases/latest'],
               ['AmneziaWG · Windows', 'https://github.com/amnezia-vpn/amneziawg-windows-client/releases/latest']],
-      note: 'Установи подходящую Windows-сборку с официальной страницы Releases. Для OVH нужна поддержка AWG 3.1. Для настройки телефона раскрой QR на карточке ниже.',
+      note: 'Установи подходящую Windows-сборку с официальной страницы Releases. Для альтернативного маршрута нужна поддержка AWG 3.1. Для настройки телефона раскрой QR на карточке ниже.',
     },
     macos: {
       app: 'Happ', client: 'happ',
       links: [['Happ · macOS', 'https://github.com/Happ-proxy/happ-desktop/releases/latest'],
               ['Shadowrocket · Mac App Store', 'https://apps.apple.com/app/shadowrocket/id932747118'],
               ['AmneziaWG · Mac App Store', 'https://apps.apple.com/app/amneziawg/id6478942365']],
-      note: 'Для Happ выбери macOS-сборку под твой Mac на официальной странице Releases. Для OVH нужна поддержка AWG 3.1. Импорт на macOS ещё не проверен.',
+      note: 'Для Happ выбери macOS-сборку под твой Mac на официальной странице Releases. Для альтернативного маршрута нужна поддержка AWG 3.1. Импорт на macOS ещё не проверен.',
     },
   };
   function download(file, result, button) {
@@ -125,16 +125,19 @@
     }
     $('copy-value').focus({preventScroll: true}); $('copy-value').select();
   }
-  async function copy(value, result) {
+  async function copy(value, result, app = '') {
     const currentBundle = bundle;
     try {
       await navigator.clipboard.writeText(value);
       if (!bundle || bundle !== currentBundle) return;
-      result.textContent = 'Скопировано. Теперь открой приложение и импортируй из буфера.';
+      result.textContent = app === 'Happ'
+        ? 'Скопировано ✓ Открой Happ → «+» → импорт из буфера обмена.'
+        : 'Скопировано. Теперь открой приложение и импортируй из буфера.';
     } catch {
       if (!bundle || bundle !== currentBundle) return;
       showText(value);
-      result.textContent = 'Копирование ограничено браузером. Выдели текст в открывшемся поле.';
+      result.textContent = 'Копирование ограничено браузером. Выдели и скопируй весь текст в открывшемся поле.'
+        + (app === 'Happ' ? ' Затем открой Happ → «+» → импорт из буфера обмена.' : '');
     }
   }
   function closeCopy() {
@@ -160,7 +163,7 @@
     $('check-ip-button').textContent = perApp ? 'Проверить IP браузера ↗' : 'Проверить подключение ↗';
     $('connection-check-title').textContent = perApp ? 'Проверим выбранные приложения' : 'Всё готово. Проверим связь?';
     $('connection-check-intro').textContent = perApp
-      ? 'После настройки открой Telegram и один невыбранный сервис. Повтори проверку с Cherry. Если браузер не выбран в Happ, его местный IP — это нормально.'
+      ? `После настройки открой Telegram и один невыбранный сервис. Повтори проверку с маршрутом «${bundle?.connections[1].name || 'запасной'}». Если браузер не выбран в Happ, его местный IP — это нормально.`
       : 'Включи один VPN-профиль и нажми кнопку. Мы проверим, идёт ли этот запрос через один из наших серверов.';
     ipStatus('idle', 'Ещё не проверяли', perApp ? 'IP браузера не показывает маршрут Telegram.' : 'Результат появится здесь.');
   }
@@ -181,8 +184,8 @@
     resetIpCheck();
   }
   $('happ-copy-netcup').addEventListener('click', () => {
-    const netcup = bundle?.connections.find(connection => connection.name === 'Netcup');
-    if (netcup) copy(netcup.imports.happ.uri, $('happ-copy-status'));
+    const netcup = bundle?.connections.find(connection => connection.kind === 'xray');
+    if (netcup) copy(netcup.imports.happ.uri, $('happ-copy-status'), 'Happ');
   });
   for (const choice of document.querySelectorAll('input[name="happ-mode"]')) {
     choice.addEventListener('change', () => { happMode = choice.value; renderAndroidGuide(); });
@@ -228,10 +231,13 @@
     if (!bundle) return;
     const platform = $('platform').value;
     const guide = guides[platform];
+    for (const label of document.querySelectorAll('[data-route]')) {
+      label.textContent = bundle.connections[Number(label.dataset.route)].name;
+    }
     renderAndroidGuide();
     $('app-guide').replaceChildren();
     $('app-guide').append(node('strong', '', platform === 'android'
-      ? 'Сначала установи Happ · AmneziaWG — для запасного OVH'
+      ? `Сначала установи Happ · маршрут «${bundle.connections[2].name}» использует AmneziaWG`
       : `Сначала установи ${guide.app} и AmneziaWG`));
     const links = node('div');
     for (const [label, href] of guide.links) links.append(external(label, href));
@@ -249,11 +255,12 @@
       top.append(node('span', 'connection-number', `0${index + 1} / ${awg ? 'AWG 3.1' : index === 0 ? 'REALITY' : 'HTTPS'}`),
                  node('span', 'connection-badge', ['Основной', 'Запасной', 'Альтернатива'][index]));
       card.append(top, node('h3', '', connection.name), node('p', 'subtitle', connection.subtitle));
+      if (connection.description) card.append(node('p', 'detail-copy', connection.description));
       const result = node('p', 'connection-status'); result.setAttribute('role', 'status'); result.setAttribute('aria-live', 'polite'); result.setAttribute('aria-atomic', 'true');
       let sharesAwgFile = false;
       if (awg) {
         const file = connection.files[0];
-        card.append(action('Скачать профиль OVH ↓', 'import-action', event => download(file, result, event.currentTarget)));
+        card.append(action(`Скачать ${connection.name} ↓`, 'import-action', event => download(file, result, event.currentTarget)));
         // The official Apple app registers .conf documents, not a launch URL scheme.
         // Share a local file only when Safari advertises native file sharing.
         if (platform === 'ios' && typeof navigator.canShare === 'function') {
@@ -274,23 +281,28 @@
           }
         }
       } else {
-        card.append(action(`Скопировать для ${app}`, 'import-action', () => copy(imported.uri, result)));
-        const deepLink = node('a', 'mini-link', `Открыть в ${app} ↗`);
-        deepLink.href = guide.client === 'happ' ? `happ://add/${imported.uri}` : imported.uri;
-        deepLink.rel = 'noreferrer';
-        deepLink.addEventListener('click', () => {
-          result.textContent = `Если ${app} не открылся или профиль не добавился: нажми «Скопировать для ${app}», открой приложение сам → импорт из буфера.`;
-        });
-        card.append(deepLink);
+        card.append(action(`Скопировать для ${app}`, 'import-action', () => copy(imported.uri, result, app)));
+        if (guide.client === 'shadowrocket') {
+          const deepLink = node('a', 'mini-link', 'Открыть в Shadowrocket ↗');
+          deepLink.href = imported.uri;
+          deepLink.rel = 'noreferrer';
+          deepLink.addEventListener('click', () => {
+            result.textContent = 'Если Shadowrocket не открылся или профиль не добавился: скопируй профиль и импортируй из буфера внутри приложения.';
+          });
+          card.append(deepLink);
+          card.append(action('Скопировать для Happ', 'secondary-action', () => copy(connection.imports.happ.uri, result, 'Happ')));
+          card.append(node('p', 'detail-copy', 'Предпочитаешь Happ? Скопируй профиль кнопкой выше → открой Happ → «+» → импорт из буфера. VLESS-ссылку может открывать Shadowrocket.'));
+        }
       }
       card.append(result);
+      const confName = awg ? connection.files[0].name : '';
       const instructions = awg ? [
-        platform === 'android' ? 'Скачай ovh-family.conf. Samsung: «Мои файлы» → «Загрузки»; или Chrome → ⋮ → «Загрузки» / «Скачанные файлы».'
-          : platform === 'ios' ? `Сохрани ovh-family.conf в «Файлы» → «Загрузки»${sharesAwgFile ? ' или передай его через меню выше' : ''}.`
-          : 'Сохрани ovh-family.conf в «Загрузки».',
+        platform === 'android' ? `Скачай ${confName}. Samsung: «Мои файлы» → «Загрузки»; или Chrome → ⋮ → «Загрузки» / «Скачанные файлы».`
+          : platform === 'ios' ? `Сохрани ${confName} в «Файлы» → «Загрузки»${sharesAwgFile ? ' или передай его через меню выше' : ''}.`
+          : `Сохрани ${confName} в «Загрузки».`,
         platform === 'ios' ? `Открой AmneziaWG на экране «Домой».${sharesAwgFile ? ' В меню передачи файла можно выбрать AmneziaWG, если он там есть.' : ''}`
           : 'Открой установленное приложение AmneziaWG из списка приложений.',
-        'Нажми «+» → импорт из файла → «Загрузки» → ovh-family.conf. Если имя заканчивается на (1), это повторная загрузка.',
+        `Нажми «+» → импорт из файла → «Загрузки» → ${confName}. Если имя заканчивается на (1), это повторная загрузка.`,
         'Включи профиль и разреши VPN-подключение.',
       ] : [
         `Открой ${app} самостоятельно.`,
@@ -302,17 +314,17 @@
       const steps = node('ol'); for (const text of instructions) steps.append(node('li', '', text));
       card.append(steps, node('p', 'import-status', 'Новый импорт на устройстве ещё требует проверки.'));
       const details = node('details'); details.append(node('summary', '', 'QR, файлы и подробности'));
-      details.append(node('p', 'detail-copy', `Сканируй этот QR внутри ${app} с другого экрана. На одном телефоне используй ${awg ? 'файл' : 'копирование'}.`));
+      details.append(node('p', 'detail-copy', `Увеличь плотный QR на втором экране и сканируй внутри ${app}. На одном телефоне используй ${awg ? 'файл' : 'копирование'}.`));
       const qr = node('img', 'qr'); qr.src = `data:image/png;base64,${imported.qr}`; qr.alt = `QR ${connection.name} для ${app}`; details.append(qr);
       const buttons = node('div', 'detail-buttons');
       for (const file of connection.files) buttons.append(action(`Скачать ${awg ? '.conf' : 'Happ JSON'} ↓`, 'secondary-action', event => download(file, result, event.currentTarget)));
       if (!awg) {
         details.append(node('p', 'detail-copy', guide.client === 'shadowrocket'
-          ? 'В native-ссылке сохранён Chrome 140. Свежее добавление и Cherry ALPN ещё нужно проверить. Не меняй рабочий профиль.'
+          ? 'В native-ссылке сохранён Chrome 140. Свежее добавление и ALPN ещё нужно проверить. Не меняй рабочий профиль.'
           : 'JSON сохраняет точные настройки Xray. Открой скачанный .json через Happ. Правила Happ к JSON не применяются; совместимость JSON с фильтром приложений ещё не проверена. Для режима по приложениям начни с VLESS-ссылки.'));
         buttons.append(action('Показать полный JSON', 'secondary-action', () => showText(connection.files[0].content, `${connection.name} · полный JSON`)));
       }
-      details.append(buttons, node('p', 'detail-copy', `После подключения внешний IPv4: ${connection.ip}.`));
+      details.append(buttons, node('p', 'detail-copy', `В режиме всех приложений ожидаемый IPv4: ${connection.ip}. В режиме выбранных приложений IP невыбранного браузера может остаться местным.`));
       card.append(details); $('connections').append(card);
     });
   }

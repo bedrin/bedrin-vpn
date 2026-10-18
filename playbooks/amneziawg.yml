@@ -145,6 +145,7 @@
           loop: ["{{ amneziawg_deploy_dir }}", /opt/bedrin-infra/network]
 
         - name: Validate server credentials using the bundled upstream tools
+          tags: [peers]
           ansible.builtin.template:
             src: amneziawg-server.conf.j2
             dest: "{{ amneziawg_deploy_dir }}/awg0.conf"

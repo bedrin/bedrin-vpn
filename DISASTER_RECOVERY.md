@@ -60,6 +60,55 @@ OWNER last confirmed point: **16 October2026 23:14** (timezone unspecified).
 Not independently panel-verified in this audit; confirm latest success/retention.
 Provider retention/access/live-VM SQL consistency are not guarantees; keep the independent checkpoint.
 
+## Personal invitations and lost journals
+
+Recover the current Git checkpoint (including `devices.yml` and
+`secrets/invitations.sops.yml`) plus the independently backed-up age identity.
+After installing the existing local tools, `./apps/clients/enroll.sh generate-all`
+reconstructs both full PDFs and EXACT invitation URLs without server contact.
+Completed delivery trees and receipts are not recovery inputs. The encrypted
+registry must have been committed/backed up AFTER issuance/revocation; an older
+checkpoint cannot know later keys or withdrawals. Never restore old invitation
+states over newer revocations.
+
+Legacy recovery: preview `invitations-migrate`, restore missing private materials
+from E2EE messages/backups, then explicitly confirm migration. UNKNOWN keys cannot
+be recovered from public ciphertext; reissue requires separate explicit confirmation.
+Unassigned ID/key history stays encrypted and is never eligible for automatic
+assignment, guide generation or publication. Do not guess ownership.
+
+For a pending reissue, `publish-pending` prepares a reviewed static-only draft;
+its printed approval command copies through the existing publishing playbook,
+without Caddy/Compose preparation or service actions. A durable expected ciphertext
+hash resolves publication outcomes after local receipts are lost: the matching
+public blob is authenticated and reused; conflicting bytes fail closed. Only exact
+public HTTPS verification marks it published. `generate-all` never does.
+
+If SOPS records a pending operation but its local journal is lost, automatic sync
+and regeneration STOP. Preserve the current encrypted stores and surviving journals.
+First try restoring the exact matching code, `sync-pending.json`, unfinished rollout
+directory and encrypted transaction backup; resume the original command/root.
+Otherwise use a separately approved reconciliation window:
+
+1. Compare the registry's pending desired inventory, committed `devices.yml` and all
+   three SOPS credential sets. Resolve partial/local transactions before any deployment.
+2. Run `playbooks/clients-rollout.yml --tags verify` read-only against each of
+   `vpn-netcup`, `vpn-cherry`, `apps-ovh` using `inventory/hosts.yml`. Any failure
+   requires reviewed reconciliation; do not treat old receipts as proof of readiness.
+3. For each known ID, privately authenticate/decrypt the existing ciphertext against
+   its SOPS key and device. Publication outcome may be ambiguous. Retain matching live
+   blobs; repair confirmed missing ones only with separate approval and fresh nonces.
+   Verify actual credential revocation on ALL servers before removing withdrawn blobs
+   and confirming HTTPS404. Never reactivate revoked IDs to resolve a retry.
+4. Only after these checks, use ordinary SOPS editing to checkpoint the confirmed
+   inventory/statuses/publication flags and clear `pending`; retain encrypted history.
+   Archive conflicting local journals, back up/commit the encrypted checkpoint, then
+   run read-only `sync` followed by `generate-all`. Clearing a marker alone is unsafe.
+
+This is explicit incident reconciliation, not a disaster-recovery rehearsal or an
+automatic guarantee of every AWG runtime parameter. PDFs still use weak password
+`dima`; protect them and invitation links as credentials.
+
 ## Warpgate, network and access recovery
 
 Normal OVH inventory defaults to public mode. For an isolated reconstruction,

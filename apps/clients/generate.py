@@ -3,6 +3,7 @@
 import argparse
 import base64
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,13 +22,6 @@ import typst
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-PEOPLE = {
-    'dmitry-travel-iphone': ('Дмитрий', 'Дорожный iPhone'),
-    'olga-travel-android': ('Ольга', 'Дорожный Android'),
-    'vera-ipad': ('Вера', 'iPad · настройка с родителем'),
-    'mother-android': ('Мама', 'Android'),
-    'father-android': ('Папа', 'Android'),
-}
 MAGIC = b'KPA1'
 PUBLIC_ASSETS = ('index.html', 'portal.css', 'portal.js')
 
@@ -48,7 +42,7 @@ def dummy_credentials(device):
             'amneziawg_header_protection_key': b64(secrets.token_bytes(32)),
             'amneziawg_server_public_key': b64(X25519PrivateKey.generate().public_key().public_bytes_raw()),
             'amneziawg_clients': [{
-                'name': device, 'address': f'10.203.60.{2 + list(PEOPLE).index(device)}',
+                'name': device, 'address': '10.203.60.2',
                 'private_key': b64(peer.private_bytes_raw()),
                 'public_key': b64(peer.public_key().public_bytes_raw()),
                 'preshared_key': b64(secrets.token_bytes(32)),
@@ -67,31 +61,40 @@ def run(argv, **kwargs):
 
 def protected_output(value):
     path = Path(value).expanduser()
+    deliveries = REPO / '.private/deliveries'
     if not path.is_absolute() or path != path.resolve():
         raise ValueError('Use an absolute canonical output path, without symlinks')
     if path.exists() or not path.parent.is_dir():
         raise ValueError('Choose a new directory under an existing parent')
-    if path == REPO or REPO in path.parents or any(
+    in_repo = path == REPO or REPO in path.parents
+    if (in_repo and path != deliveries and deliveries not in path.parents) or any(
         part in ('Mobile Documents', 'CloudStorage', 'iCloud Drive') for part in path.parts
     ):
-        raise ValueError('Output must be outside the repository and cloud storage')
+        raise ValueError('Output must be outside Git/cloud storage or within .private/deliveries only')
+    for parent in path.parents:
+        if not parent.exists():
+            continue
+        mode = parent.stat().st_mode
+        private = parent == REPO / '.private' or parent == deliveries or deliveries in parent.parents
+        if not parent.is_dir() or (private and (mode & 0o7777 != 0o700 or parent.stat().st_uid != os.getuid())) or (
+            mode & 0o022 and not (mode & 0o1000 and parent.stat().st_uid == 0)
+        ):
+            raise ValueError('Unsafe output parent; private delivery ancestors require 0700')
     return path
 
 
-def model_from_profiles(directory, device, demo):
-    greeting, label = PEOPLE[device]
+def model_from_profiles(directory, device, demo, metadata):
+    greeting, label = metadata['name'], metadata['label']
     connections = []
-    for name, subtitle, ip in (
-        ('Netcup', 'Основное подключение', '159.195.124.38'),
-        ('Cherry', 'Запасное подключение', '88.216.62.157'),
-        ('OVH', 'Другой протокол · AmneziaWG 3.1', '57.131.201.160'),
-    ):
-        slug = name.lower()
+    routes = json.loads((directory / 'routes.json').read_text())
+    addresses = {'netcup': '159.195.124.38', 'cherry': '88.216.62.157', 'ovh': '57.131.201.160'}
+    for route in routes:
+        slug = route['backend']
+        stem = route['import_name'].lower() + '-' + device
         if slug == 'ovh':
-            files = [('ovh-family.conf', 'text/plain')]
-            imports = {'awg': {'uri': '', 'qr': 'ovh-family.png'}}
+            files = [(route['import_name'] + '.conf', 'text/plain')]
+            imports = {'awg': {'uri': '', 'qr': route['import_name'] + '.png'}}
         else:
-            stem = f'{slug}-{device}'
             files = [(f'{stem}.json', 'application/json')]
             imports = {
                 'happ': {'uri': (directory / f'{stem}.txt').read_text().strip(), 'qr': f'{stem}.png'},
@@ -102,22 +105,21 @@ def model_from_profiles(directory, device, demo):
             entry['qr_file'] = entry['qr']
             entry['qr'] = base64.b64encode((directory / entry['qr']).read_bytes()).decode()
         connections.append({
-            'name': name, 'subtitle': subtitle, 'kind': 'awg' if slug == 'ovh' else 'xray',
-            'ip': f'192.0.2.{10 + 10 * len(connections)}' if demo else ip,
+            **route, 'kind': 'awg' if slug == 'ovh' else 'xray',
+            'ip': f'192.0.2.{10 + 10 * len(connections)}' if demo else addresses[slug],
             'files': [{'name': filename, 'mime': mime, 'content': (directory / filename).read_text()}
                       for filename, mime in files],
             'imports': imports,
         })
     android_happ = {'default_mode': 'selected' if device in ('mother-android', 'father-android')
-                    else None, 'setup': 'manual'} if device.endswith('android') else None
+                    else None, 'setup': 'manual'}
     return {'version': 1, 'demo': demo, 'device': device, 'greeting': greeting,
             'label': label, 'android_happ': android_happ, 'connections': connections}
 
 
 def audit_public(public, model, key, invitation_url):
     """A narrow packaging boundary check, not a general secret scanner."""
-    forbidden = [key, base64.urlsafe_b64encode(key).rstrip(b'='), invitation_url.encode(),
-                 model['device'].encode(), model['greeting'].encode()]
+    forbidden = [key, base64.urlsafe_b64encode(key).rstrip(b'='), invitation_url.encode()]
     for connection in model['connections']:
         forbidden.extend(f['content'].encode() for f in connection['files'])
         if connection['kind'] == 'xray':
@@ -137,6 +139,10 @@ def audit_public(public, model, key, invitation_url):
         if not (is_asset or is_bundle):
             raise ValueError('Unexpected deployable file')
         data = path.read_bytes()
+        # Common assets must be identical for everyone. Short names/IDs can
+        # legitimately occur in JavaScript or random ciphertext (e.g. "dima").
+        if is_asset and data != (HERE / path.name).read_bytes():
+            raise ValueError('Public assets differ from the common frontend')
         if any(value in data for value in forbidden):
             raise ValueError('Plaintext or key material detected in public output')
         if is_bundle and not data.startswith(MAGIC):
@@ -145,6 +151,9 @@ def audit_public(public, model, key, invitation_url):
 
 def package(args):
     output = protected_output(args.output)
+    metadata = json.loads(run(['bash', str(HERE / 'enroll.sh'), 'describe', args.device] +
+                              (['--manifest', args.manifest] if args.manifest else [])))
+    args.device = metadata['id']
     # 0700/0600 applies to temporary profiles, PDFs, screenshots and ciphertext.
     os.umask(0o077)
     output.mkdir(mode=0o700)
@@ -160,20 +169,42 @@ def package(args):
             temp = Path(temporary)
             profiles = temp / 'exports'
             environment = os.environ.copy()
+            if args.secrets_dir:
+                environment['VPN_ONBOARD_SECRETS_DIR'] = args.secrets_dir
             if args.demo:
                 fixture = temp / 'dummy.json'
                 fixture.write_text(json.dumps(dummy_credentials(args.device)))
                 environment['VPN_ONBOARD_DEMO_FILE'] = str(fixture)
             run(['bash', str(HERE / 'export.sh'), args.device, str(profiles)] +
                 (['--demo'] if args.demo else []), env=environment)
-            model = model_from_profiles(profiles, args.device, args.demo)
+            model = model_from_profiles(profiles, args.device, args.demo, metadata)
             if args.profiles:
                 target = delivery / 'profiles'; target.mkdir()
                 for path in profiles.iterdir():
-                    if path.suffix in ('.conf', '.json', '.txt'):
+                    if path.name != 'routes.json' and path.suffix in ('.conf', '.json', '.txt'):
                         shutil.copyfile(path, target / path.name)
-            invitation_id = secrets.token_urlsafe(24)
-            key = AESGCM.generate_key(bit_length=256)
+            if args.demo:
+                invitation_id = secrets.token_urlsafe(24)
+                key = AESGCM.generate_key(bit_length=256)
+            else:
+                # Credentials and invitation secrets stay in captured SOPS output,
+                # never process arguments or an intermediate plaintext registry.
+                registry_path = Path(args.secrets_dir or REPO / 'secrets') / 'invitations.sops.yml'
+                if registry_path.is_symlink():
+                    raise ValueError('Unsafe registry path')
+                registry = json.loads(run(['sops', 'decrypt', '--output-type', 'json', str(registry_path)]))
+                record = registry['devices'][args.device]
+                if registry['pending'] and not args.batch_id == registry['pending']['id']:
+                    raise ValueError('Reconcile pending sync first')
+                if record['state'] != 'active' or not record['preferred']:
+                    raise ValueError('Invitation unknown/revoked; no automatic reissue')
+                item = next(i for i in record['invitations'] if i['id'] == record['preferred'])
+                invitation_id = item['id']
+                if item['status'] != 'active' or not re.fullmatch(r'[A-Za-z0-9_-]{32}', invitation_id) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', item['key'] or ''):
+                    raise ValueError('Invalid invitation')
+                key = base64.urlsafe_b64decode(item['key'] + '=')
+                if len(key) != 32:
+                    raise ValueError('Invalid key length')
             nonce = secrets.token_bytes(12)
             plaintext = json.dumps(model, ensure_ascii=False, separators=(',', ':')).encode()
             aad = MAGIC + b':' + invitation_id.encode()
@@ -184,20 +215,37 @@ def package(args):
             # Deliberate casual-viewing deterrent; not a cryptographic factor.
             password = 'dima'
             # Typst receives this same normalized model via memory; no third-party packages.
-            pdf_bytes = typst.compile(
-                (HERE / 'offline.typ').read_bytes(), root=str(profiles),
-                sys_inputs={'profile': json.dumps(model, ensure_ascii=False)},
-            )
-            with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-                pdf.save(offline_delivery / 'private-access.pdf', encryption=pikepdf.Encryption(
-                    user=password, owner=password, R=6, aes=True, metadata=True))
-            with pikepdf.open(offline_delivery / 'private-access.pdf', password=password) as pdf:
-                if not pdf.is_encrypted or pdf.encryption.bits != 256:
-                    raise ValueError('PDF encryption validation failed')
+            for variant in ('ios', 'android'):
+                pdf_bytes = typst.compile(
+                    (HERE / 'offline.typ').read_bytes(), root=str(profiles),
+                    sys_inputs={'profile': json.dumps(model, ensure_ascii=False),
+                                'variant': variant, 'invitation': invitation_url},
+                )
+                target = offline_delivery / f'guide-{variant}.pdf'
+                with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+                    pdf.save(target, encryption=pikepdf.Encryption(
+                        user=password, owner=password, R=6, aes=True, metadata=True))
+                with pikepdf.open(target, password=password) as pdf:
+                    links = [str(a.get('/A', {}).get('/URI', ''))
+                             for a in pdf.pages[0].get('/Annots', [])]
+                    if not pdf.is_encrypted or pdf.encryption.bits != 256 or invitation_url not in links:
+                        raise ValueError('PDF encryption or invitation annotation validation failed')
             (invitation_delivery / 'invitation.txt').write_text(invitation_url + '\n')
             audit_public(public, model, key, invitation_url)
+        if args.delivery_only:
+            shutil.rmtree(public)  # Regeneration is not a public-ciphertext repair.
+        # Local receipt contains no fragment/key or profile contents. Written last;
+        # an interrupted rollout can adopt a finished package without reissuing it.
+        receipt = {'format': 2, 'device': args.device, 'invitation_id': invitation_id,
+                   'batch_id': args.batch_id, 'files': {
+                       str(p.relative_to(output)): hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in output.rglob('*') if p.is_file()}}
+        (output / 'package.json').write_text(json.dumps(receipt, sort_keys=True))
         print(f'Created protected package: {output}')
-        print('Deploy only public/. Send the invitation or offline PDF deliberately through E2EE, not the whole output folder.')
+        if args.delivery_only:
+            print('Private delivery only; no public files or publication. Send deliberately through E2EE, not the whole output folder.')
+        else:
+            print('Only public/ is deployable. Existing real invitation ciphertext is a repair candidate: publish only after explicit approval and confirming it is missing; never overwrite a live bundle.')
         print('The PDF uses the documented fixed opening password, for casual viewing only. Never log secret contents.')
     except BaseException:
         shutil.rmtree(output)
@@ -206,12 +254,16 @@ def package(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('device', choices=PEOPLE)
+    parser.add_argument('device')
     parser.add_argument('output')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--demo', action='store_true', help='Dummy profiles; no SOPS or production access')
     mode.add_argument('--existing', action='store_true', help='Export existing SOPS credentials after separate approval')
+    parser.add_argument('--manifest', default=str(REPO / 'devices.yml'), help='Nonsecret id/name YAML; credentials still come from SOPS')
+    parser.add_argument('--secrets-dir', help='Alternative SOPS directory, primarily for isolated local tests')
+    parser.add_argument('--batch-id', help=argparse.SUPPRESS)
     parser.add_argument('--profiles', action='store_true', help='Also save sensitive importable files in delivery/')
+    parser.add_argument('--delivery-only', action='store_true', help='Private guides only; discard all public artifacts')
     parser.add_argument('--origin', default='https://connect.kudyablik.eu')
     args = parser.parse_args()
     from urllib.parse import urlsplit

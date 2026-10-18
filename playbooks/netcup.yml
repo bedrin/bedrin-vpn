@@ -21,11 +21,13 @@
         fail_msg: Choose and verify a public TLS 1.3/H2 REALITY target and SNI.
 
     - name: Load SOPS-encrypted credentials on the Ansible controller
+      tags: [peers]
       community.sops.load_vars:
         file: "{{ playbook_dir }}/../secrets/netcup.sops.yml"
       no_log: true
 
     - name: Require supplied credentials rather than generating them
+      tags: [peers]
       ansible.builtin.assert:
         that:
           - xray_reality_private_key | default('') | length == 43
@@ -104,6 +106,7 @@
         mode: '0700'
 
     - name: Validate and install Xray configuration
+      tags: [peers]
       ansible.builtin.template:
         src: xray.json.j2
         dest: /opt/bedrin-vpn/xray.json
@@ -141,6 +144,7 @@
       ansible.builtin.meta: flush_handlers
 
     - name: Ensure the Xray service is enabled and running
+      tags: [peers]
       ansible.builtin.systemd_service:
         name: bedrin-vpn
         daemon_reload: true

@@ -1,0 +1,15 @@
+---
+# Complete desired device inventory. Nonsecret; editing alone changes nothing.
+devices:
+  - id: dmitry-travel-iphone
+    name: Дмитрий
+  - id: father-android
+    name: Папа
+  - id: mother-android
+    name: Мама
+  - id: olga-travel-android
+    name: Ольга
+  - id: vera-ipad
+    name: Вера
+  - id: test-relative-phone
+    name: Тестовый родственник
