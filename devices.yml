@@ -11,5 +11,30 @@ devices:
     name: Ольга
   - id: vera-ipad
     name: Вера
-  - id: test-relative-phone
-    name: Тестовый родственник
+  - id: dmitry-iphone
+    name: Дмитрий
+  - id: olga-iphone
+    name: Ольга
+  - id: anna
+    name: Анна
+  - id: eugene
+    name: Евгений
+  - id: alina
+    name: Алина
+  - id: nina
+    name: Нина
+  - id: valery
+    name: Валерий
+  - id: slava
+    name: Слава
+  - id: friend-1
+    name: Друг
+  - id: friend-2
+    name: Друг
+  - id: friend-3
+    name: Друг
+  - id: friend-4
+    name: Друг
+  - id: friend-5
+    name: Друг
+

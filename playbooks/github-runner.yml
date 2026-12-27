@@ -1,0 +1,194 @@
+---
+- name: Install the Faina GitHub Actions runner
+  hosts: netcup:ovh
+  become: true
+  serial: 1
+  vars:
+    runner_user: faina-runner
+    runner_uid: 61001
+    runner_memory_max: "{{ '1536M' if inventory_hostname == 'apps-ovh' else '1G' }}"
+    runner_dir: /opt/github-runner
+    runner_url: https://github.com/bedrin/faina
+    runner_version: '2.338.2'
+    runner_checksum: baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+    runner_archive: "actions-runner-linux-x64-{{ runner_version }}.tar.gz"
+  tasks:
+    - name: Check that the host supports the pinned runner archive
+      ansible.builtin.assert:
+        that: ansible_facts['architecture'] == 'x86_64'
+
+    - name: Check whether the runner is already registered
+      ansible.builtin.stat:
+        path: "{{ runner_dir }}/.runner"
+      register: runner_registration
+
+    - name: Require a short-lived token for a new registration
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', 'FAINA_RUNNER_TOKEN') | length > 0
+        fail_msg: Set FAINA_RUNNER_TOKEN to a fresh repository registration token.
+      when: not runner_registration.stat.exists
+
+    - name: Install the ICU runtime on Debian 13
+      ansible.builtin.apt:
+        name: libicu76
+        state: present
+        install_recommends: false
+      when:
+        - ansible_facts['distribution'] == 'Debian'
+        - ansible_facts['distribution_major_version'] == '13'
+
+    - name: Install tools for checkout, documentation checks and isolated browser tests
+      ansible.builtin.apt:
+        name: [bubblewrap, git, make, nftables]
+        state: present
+        install_recommends: false
+
+    - name: Install the headless Chromium runtime libraries and fonts
+      ansible.builtin.apt:
+        name:
+          - fonts-liberation
+          - fonts-noto-color-emoji
+          - libasound2t64
+          - libatk-bridge2.0-0t64
+          - libatk1.0-0t64
+          - libatspi2.0-0t64
+          - libcairo2
+          - libcups2t64
+          - libdbus-1-3
+          - libdrm2
+          - libfontconfig1
+          - libfreetype6
+          - libgbm1
+          - libglib2.0-0t64
+          - libnspr4
+          - libnss3
+          - libpango-1.0-0
+          - libx11-6
+          - libxcb1
+          - libxcomposite1
+          - libxdamage1
+          - libxext6
+          - libxfixes3
+          - libxkbcommon0
+          - libxrandr2
+        state: present
+        install_recommends: false
+
+    - name: Reserve the runner group outside the distro system ID range
+      ansible.builtin.group:
+        name: "{{ runner_user }}"
+        gid: "{{ runner_uid }}"
+
+    - name: Create the unprivileged runner account
+      ansible.builtin.user:
+        name: "{{ runner_user }}"
+        uid: "{{ runner_uid }}"
+        group: "{{ runner_user }}"
+        home: "{{ runner_dir }}"
+        create_home: false
+        shell: /usr/sbin/nologin
+        password_lock: true
+
+    - name: Read current ownership of the runner directory
+      ansible.builtin.stat:
+        path: "{{ runner_dir }}"
+      register: runner_directory
+
+    - name: Migrate a runner installed under the previous account
+      when: runner_directory.stat.exists and runner_directory.stat.uid != runner_uid
+      block:
+        - name: Check whether the previous runner service was installed
+          ansible.builtin.stat:
+            path: /etc/systemd/system/bedrin-faina-runner.service
+          register: previous_runner_service
+
+        - name: Stop the runner before changing ownership
+          ansible.builtin.systemd_service:
+            name: bedrin-faina-runner.service
+            state: stopped
+          when: previous_runner_service.stat.exists
+
+        - name: Give the new account the existing runner registration and workspace
+          ansible.builtin.file:
+            path: "{{ runner_dir }}"
+            state: directory
+            recurse: true
+            follow: false
+            owner: "{{ runner_user }}"
+            group: "{{ runner_user }}"
+
+    - name: Create the private runner directory
+      ansible.builtin.file:
+        path: "{{ runner_dir }}"
+        state: directory
+        owner: "{{ runner_user }}"
+        group: root
+        mode: '0700'
+
+    - name: Download and register a new runner
+      when: not runner_registration.stat.exists
+      block:
+        - name: Download the verified runner archive
+          ansible.builtin.get_url:
+            url: "https://github.com/actions/runner/releases/download/v{{ runner_version }}/{{ runner_archive }}"
+            checksum: "sha256:{{ runner_checksum }}"
+            dest: "/var/cache/{{ runner_archive }}"
+            mode: '0644'
+
+        - name: Extract the archive as the runner account
+          ansible.builtin.command:
+            argv: [runuser, -u, "{{ runner_user }}", --, tar, --no-overwrite-dir, -xzf, "/var/cache/{{ runner_archive }}"]
+            chdir: "{{ runner_dir }}"
+          changed_when: true
+
+        - name: Register the runner for the shared Faina label
+          ansible.builtin.command:
+            argv:
+              - runuser
+              - -u
+              - "{{ runner_user }}"
+              - --
+              - ./config.sh
+              - --unattended
+              - --url
+              - "{{ runner_url }}"
+              - --name
+              - "{{ inventory_hostname }}"
+              - --no-default-labels
+              - --labels
+              - faina-vps
+            chdir: "{{ runner_dir }}"
+            creates: "{{ runner_dir }}/.runner"
+          environment:
+            ACTIONS_RUNNER_INPUT_TOKEN: "{{ lookup('ansible.builtin.env', 'FAINA_RUNNER_TOKEN') }}"
+          no_log: true
+
+    - name: Install the host loopback rule for the runner account
+      ansible.builtin.copy:
+        src: bedrin-faina-runner.nft
+        dest: /etc/bedrin-faina-runner.nft
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/sbin/nft --check --file %s
+      register: runner_firewall
+
+    - name: Install the runner service
+      ansible.builtin.template:
+        src: bedrin-faina-runner.service.j2
+        dest: /etc/systemd/system/bedrin-faina-runner.service
+        owner: root
+        group: root
+        mode: '0644'
+      register: runner_unit
+
+    - name: Verify the runner service unit
+      ansible.builtin.command: systemd-analyze verify /etc/systemd/system/bedrin-faina-runner.service
+      changed_when: false
+
+    - name: Enable the runner service and apply unit changes
+      ansible.builtin.systemd_service:
+        name: bedrin-faina-runner.service
+        daemon_reload: "{{ runner_unit.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if runner_unit.changed or runner_firewall.changed else 'started' }}"

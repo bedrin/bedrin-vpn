@@ -1,0 +1,28 @@
+[Unit]
+Description=Faina GitHub Actions runner
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=faina-runner
+WorkingDirectory=/opt/github-runner
+ExecStartPre=+/usr/sbin/nft --file /etc/bedrin-faina-runner.nft
+ExecStart=/opt/github-runner/bin/runsvc.sh
+Restart=on-failure
+RestartSec=10s
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=5min
+NoNewPrivileges=yes
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CPUQuota=100%
+MemoryMax={{ runner_memory_max }}
+TasksMax=256
+
+# Block the tailnet, LANs and link-local addresses in every network namespace.
+# The nftables rule blocks host loopback without blocking isolated test loopback.
+IPAddressDeny=10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10
+
+[Install]
+WantedBy=multi-user.target

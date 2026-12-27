@@ -64,6 +64,89 @@ VPN before extending. Routine application playbooks are separate from `site.yml`
 Even `--check` can contact hosts and run `check_mode:false` tasks; review source
 and obtain approval before using it, rather than treating it as an offline check.
 
+## Faina GitHub Actions runners
+
+`bedrin/faina` can target either Netcup or OVH with `runs-on: faina-vps`.
+Each runner takes one job at a time. GitHub can send a new job to whichever
+runner is online and idle. An interrupted job must be rerun.
+
+Provision one host at a time from the Mac with an authenticated `gh` session
+that administers `bedrin/faina`. Verify Netcup with a job before provisioning OVH.
+The token is passed to Ansible for registration and expires after one hour.
+
+```bash
+FAINA_RUNNER_TOKEN="$(gh api --method POST repos/bedrin/faina/actions/runners/registration-token --jq .token)" \
+  ansible-playbook -i inventory/hosts.yml playbooks/github-runner.yml --limit vpn-netcup
+```
+
+Repeat with `--limit apps-ovh`. Once registered, the playbook can maintain the
+service without a token. The pinned archive is used for fresh installs. GitHub
+manages the installed runner's automatic updates. The playbook installs Git,
+Make, Bubblewrap, the runtime libraries and fonts for headless Chromium, and
+`libicu76` on Netcup. OVH already has its Ubuntu ICU runtime. Faina's workflow
+downloads its pinned Playwright browser into `$RUNNER_TEMP`.
+
+Both services run as `faina-runner` (UID and GID 61001) with a one-CPU quota and
+a memory limit of 1 GiB on Netcup and 1.5 GiB on OVH. Systemd blocks tailnet and
+private-network traffic. The runner service loads a dedicated nftables table
+that blocks its account's host loopback traffic apart from the local DNS stub.
+Bubblewrap gives browser tests and the offline
+rebuild private loopback with no external network. Keep jobs on this label
+limited to trusted workflows. Check the service with
+`systemctl status bedrin-faina-runner` and check job routing under the
+repository's **Settings → Actions → Runners**.
+
+To roll back on either host, disable and stop `bedrin-faina-runner.service`,
+then remove that host's runner in GitHub. To uninstall, delete the unit and
+`/opt/github-runner` and reload systemd. Remove `/etc/bedrin-faina-runner.nft`
+and remove only its table with `sudo nft delete table inet bedrin_faina_runner`.
+Then remove the `faina-runner` account and group.
+The runner's downloaded archive can also be removed from `/var/cache`.
+
+### Set up runners for another repository
+
+The two `faina-vps` runners are registered to `bedrin/faina`. A second personal
+repository needs its own registration and runner instance on each VPS it uses.
+Repositories in the same GitHub organization can instead share organization
+runners through a runner group with access limited to selected repositories.
+[GitHub runner setup](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+
+1. In the new private repository, open **Settings → Actions → Runners → New
+   self-hosted runner** and select **Linux / x64**. Use that repository's URL
+   and short-lived registration token. Keep the token out of Git and logs.
+2. Use `playbooks/github-runner.yml` and
+   `playbooks/templates/bedrin-faina-runner.service.j2` as examples. For a second
+   installation on the same VPS, give it its own Unix account, `/opt` directory,
+   and systemd unit. Reserve a UID and GID unused by host accounts and
+   containers. In the playbook, set the new repository URL and job label and
+   update the service and firewall filenames and paths. In the unit, match
+   `User`, `WorkingDirectory`, and `ExecStart` to the new account and
+   directory. Give the firewall file its own table name, match the new account
+   in `meta skuid`, and load it with `ExecStartPre`. Keep the network restrictions
+   and resource limits, and check available capacity before adding an instance.
+   Use the same custom label on both VPSs if either should be eligible for a job.
+3. Configure the first VPS and confirm it is **Online** in the new repository's
+   runner settings. Add the example below to the default branch as
+   `.github/workflows/runner-smoke.yml`, replacing `my-project-vps` with the
+   registered label. In **Actions → Runner smoke**, click **Run workflow**.
+   Check the runner name in the log. Then configure and test the second VPS.
+
+```yaml
+name: Runner smoke
+on: workflow_dispatch
+permissions: {}
+jobs:
+  smoke:
+    runs-on: my-project-vps
+    timeout-minutes: 2
+    steps:
+      - run: printf 'Runner %s\n' "$RUNNER_NAME"
+```
+
+Use the custom label for trusted jobs that have the required tools on both
+hosts. Keep public pull-request jobs on GitHub-hosted runners.
+[GitHub workflow routing](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/use-in-a-workflow)
+
 ## Netcup and Cherry
 
 Persistent paths, image versions and ports are in INVENTORY. After approving a
