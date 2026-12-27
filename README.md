@@ -22,6 +22,7 @@ Start with:
 - [Disaster recovery](DISASTER_RECOVERY.md): VPS bootstrap, preserved WordPress
   recovery, ASUS subnet router and Tailscale restoration.
 - [Family clients](CLIENTS.md): onboarding, delivery, acceptance and revocation.
+- [Ubuntu Desktop worker](hyperv/ubuntu-worker/README.md) for the personal Hyper-V host.
 
 `inventory/hosts.yml` and `inventory/group_vars/` remain the machine-readable host
 settings. `playbooks/site.yml` provisions the three VPS; application and Tailscale

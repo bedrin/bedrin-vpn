@@ -1,0 +1,131 @@
+---
+- name: Configure one unprivileged repository runner
+  vars:
+    worker_runner_dir: /opt/bedrin-worker-runner
+    worker_runner_archive: actions-runner-linux-x64-2.338.2.tar.gz
+  block:
+    - name: Validate the requested repository and single custom label
+      ansible.builtin.assert:
+        that:
+          - (worker_runner_repository | default('')) is match('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+          - (worker_runner_label | default('')) is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$')
+
+    - name: Create the runner account without supplementary groups
+      ansible.builtin.user:
+        name: worker-runner
+        system: true
+        home: "{{ worker_runner_dir }}"
+        create_home: false
+        shell: /usr/sbin/nologin
+        password_lock: true
+        groups: ''
+        append: false
+
+    - name: Create the private runner directory
+      ansible.builtin.file:
+        path: "{{ worker_runner_dir }}"
+        state: directory
+        owner: worker-runner
+        group: root
+        mode: '0700'
+
+    - name: Install the runner ICU dependency
+      ansible.builtin.apt:
+        name: libicu78
+
+    - name: Read registration and credential file status
+      ansible.builtin.stat:
+        path: "{{ worker_runner_dir }}/{{ item }}"
+      loop: ['.runner', '.credentials', '.credentials_rsaparams']
+      register: worker_runner_state
+
+    - name: Stop if the existing registration is incomplete
+      ansible.builtin.assert:
+        that: (worker_runner_state.results | selectattr('stat.exists') | list | length) in [0, 3]
+        fail_msg: Inspect the incomplete runner registration and follow the runner rollback procedure.
+
+    - name: Check the existing registration against the requested repository
+      when: worker_runner_state.results[0].stat.exists
+      block:
+        - name: Read existing runner metadata
+          ansible.builtin.slurp:
+            src: "{{ worker_runner_dir }}/.runner"
+          register: worker_runner_metadata
+          no_log: true
+
+        - name: Require the already configured repository and name
+          ansible.builtin.assert:
+            that:
+              - (worker_runner_metadata.content | b64decode | from_json).gitHubUrl | lower == worker_runner_url | lower
+              - (worker_runner_metadata.content | b64decode | from_json).agentName == worker_name
+            fail_msg: This guest is registered under a different repository or runner name.
+          vars:
+            worker_runner_url: "https://github.com/{{ worker_runner_repository }}"
+
+    - name: Download and register a new runner
+      when: not worker_runner_state.results[0].stat.exists
+      block:
+        - name: Download the verified runner archive
+          ansible.builtin.get_url:
+            url: "https://github.com/actions/runner/releases/download/v2.338.2/{{ worker_runner_archive }}"
+            checksum: sha256:baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+            dest: "/var/cache/{{ worker_runner_archive }}"
+            mode: '0644'
+
+        - name: Extract the runner as its dedicated account
+          ansible.builtin.command:
+            argv: [runuser, -u, worker-runner, --, tar, --no-overwrite-dir, -xzf, "/var/cache/{{ worker_runner_archive }}"]
+            chdir: "{{ worker_runner_dir }}"
+            creates: "{{ worker_runner_dir }}/config.sh"
+
+        - name: Prompt for a fresh repository registration token
+          ansible.builtin.pause:
+            prompt: Paste the short-lived GitHub runner registration token
+            echo: false
+          register: worker_runner_token
+          no_log: true
+          when: not ansible_check_mode
+
+        - name: Require a registration token
+          ansible.builtin.assert:
+            that: worker_runner_token.user_input | default('') | trim | length > 0
+            fail_msg: Rerun with a fresh registration token from the repository settings.
+          when: not ansible_check_mode
+
+        - name: Register the runner with the requested custom label
+          ansible.builtin.command:
+            argv:
+              - runuser
+              - -u
+              - worker-runner
+              - --
+              - ./config.sh
+              - --unattended
+              - --url
+              - "https://github.com/{{ worker_runner_repository }}"
+              - --name
+              - "{{ worker_name }}"
+              - --no-default-labels
+              - --labels
+              - "{{ worker_runner_label }}"
+            chdir: "{{ worker_runner_dir }}"
+            creates: "{{ worker_runner_dir }}/.runner"
+          environment:
+            ACTIONS_RUNNER_INPUT_TOKEN: "{{ worker_runner_token.user_input | trim }}"
+          no_log: true
+
+    - name: Install the isolated runner service
+      ansible.builtin.copy:
+        src: bedrin-worker-runner.service
+        dest: /etc/systemd/system/bedrin-worker-runner.service
+        owner: root
+        group: root
+        mode: '0644'
+      register: worker_runner_unit
+
+    - name: Enable the runner service
+      ansible.builtin.systemd_service:
+        name: bedrin-worker-runner.service
+        daemon_reload: "{{ worker_runner_unit.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if worker_runner_unit.changed else 'started' }}"

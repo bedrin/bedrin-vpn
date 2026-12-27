@@ -1,0 +1,7 @@
+---
+ubuntu_worker:
+  hosts:
+    ubuntu-worker:
+      ansible_host: 192.0.2.1
+      ansible_user: worker-admin
+      ansible_python_interpreter: /usr/bin/python3

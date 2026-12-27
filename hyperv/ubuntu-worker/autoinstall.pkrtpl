@@ -1,0 +1,36 @@
+#cloud-config
+autoinstall:
+  version: 1
+  refresh-installer:
+    update: false
+  source:
+    id: ubuntu-desktop-minimal
+  identity:
+    hostname: ${hostname}
+    username: worker-admin
+    password: '!'
+  ssh:
+    install-server: true
+    allow-pw: false
+    authorized-keys:
+      - ${jsonencode(ssh_key)}
+  storage:
+    layout:
+      name: direct
+  packages:
+    - linux-generic
+    - linux-cloud-tools-generic
+  late-commands:
+    - >-
+      install -m 0440 /dev/null /target/etc/sudoers.d/90-worker-admin &&
+      printf '%s\n' 'worker-admin ALL=(ALL) NOPASSWD: ALL' > /target/etc/sudoers.d/90-worker-admin &&
+      curtin in-target -- visudo -c &&
+      chmod 0700 /target/home/worker-admin
+  user-data:
+    ssh_pwauth: false
+    runcmd:
+      - >-
+        { printf 'Worker SSH ED25519 host key and initial addresses:\n';
+        ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub; hostname -I; } >
+        /etc/issue.d/90-worker-ssh.issue
+  shutdown: poweroff

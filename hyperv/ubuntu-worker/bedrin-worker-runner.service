@@ -1,0 +1,24 @@
+[Unit]
+Description=GitHub Actions runner for the Ubuntu worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=worker-runner
+WorkingDirectory=/opt/bedrin-worker-runner
+ExecStart=/opt/bedrin-worker-runner/bin/runsvc.sh
+Restart=on-failure
+RestartSec=10s
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=5min
+NoNewPrivileges=yes
+ProtectHome=yes
+InaccessiblePaths=-/run/user -/run/docker.sock
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/bedrin-worker-runner
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,89 @@
+---
+- name: Configure the Hyper-V Ubuntu desktop
+  hosts: ubuntu_worker
+  gather_facts: false
+  become: true
+  vars:
+    worker_name: bedrin-ubuntu-worker-1
+    worker_admin_home: /home/worker-admin
+    worker_chatgpt_deb: chatgpt_26.1218.51550_amd64.deb
+    worker_chatgpt_pool: https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt
+  pre_tasks:
+    - name: Require the verified guest IP
+      ansible.builtin.assert:
+        that: ansible_host != '192.0.2.1'
+
+    - name: Gather guest facts
+      ansible.builtin.setup:
+
+    - name: Verify the guest before changing it
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['hostname'] == worker_name
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['distribution_version'] == '26.04'
+          - ansible_facts['architecture'] == 'x86_64'
+
+    - name: Wait for first-boot cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+
+  tasks:
+    - name: Install Git, GitHub CLI and package tooling
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, git, gh, xz-utils]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Keep credentials and workspaces in a private admin home
+      ansible.builtin.file:
+        path: "{{ worker_admin_home }}"
+        owner: worker-admin
+        group: worker-admin
+        mode: '0700'
+        state: directory
+
+    - name: Install Codex CLI for the admin account
+      block:
+        - name: Check for the installed Codex CLI
+          ansible.builtin.stat:
+            path: "{{ worker_admin_home }}/.local/bin/codex"
+            follow: true
+          register: worker_codex
+
+        - name: Download the official Codex installer
+          ansible.builtin.get_url:
+            url: https://chatgpt.com/codex/install.sh
+            dest: /var/cache/bedrin-codex-install.sh
+            mode: '0644'
+          when: not worker_codex.stat.exists
+
+        - name: Run the Codex installer without signing in
+          ansible.builtin.command:
+            argv: [runuser, -u, worker-admin, --, /bin/sh, /var/cache/bedrin-codex-install.sh]
+            creates: "{{ worker_admin_home }}/.local/bin/codex"
+          environment:
+            CODEX_NON_INTERACTIVE: '1'
+            CODEX_RELEASE: '0.180.0'
+
+    - name: Check for the installed ChatGPT package
+      ansible.builtin.package_facts:
+
+    - name: Install the official ChatGPT desktop app
+      when: "'chatgpt' not in ansible_facts['packages']"
+      block:
+        - name: Download the pinned OpenAI Debian package
+          ansible.builtin.get_url:
+            url: "{{ worker_chatgpt_pool }}/{{ worker_chatgpt_deb }}"
+            checksum: sha256:cb236399f84e7c71f5507bf3c5f1bebed5e1d23e69c941ffd336899a00444201
+            dest: "/var/cache/{{ worker_chatgpt_deb }}"
+            mode: '0644'
+            timeout: 60
+
+        - name: Install the downloaded package and its dependencies
+          ansible.builtin.apt:
+            deb: "/var/cache/{{ worker_chatgpt_deb }}"
+
+    - name: Configure the optional repository runner
+      ansible.builtin.include_tasks: runner.yml
+      when: worker_runner_repository is defined or worker_runner_label is defined
