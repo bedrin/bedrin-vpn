@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+unit=bedrin-faina-runner.service
+offline="$RUNTIME_DIRECTORY/offline"
+idle="$RUNTIME_DIRECTORY/idle"
+
+# Only a complete, authenticated snapshot can change service state.
+if ! decision=$(curl --silent --show-error --fail --max-time 20 \
+    --header "@$CREDENTIALS_DIRECTORY/github-header" \
+    'https://api.github.com/repos/bedrin/faina/actions/runners?per_page=100' |
+    jq -er --arg host '{{ inventory_hostname }}' '
+        def eligible: any(.labels[]; .name == "faina-vps");
+        if (.runners | type) != "array" or .total_count != (.runners | length)
+           or any(.runners[]; (.status != "online" and .status != "offline")
+                   or (.name | type) != "string" or (.labels | type) != "array")
+        then error("Invalid or incomplete runner list") else . end |
+        [.runners[] | select(.name == $host and eligible)] as $self |
+        if ($self | length) != 1 then error("Missing VPS registration or label")
+        elif any(.runners[]; (.name | test("^bedrin-ubuntu-worker(-[0-9]+)*$"))
+                 and eligible and .status == "online")
+        then
+            if $self[0].status == "online" and $self[0].busy == false
+            then "idle" else "keep" end
+        else "offline" end
+    '); then
+    rm -f "$offline" "$idle"
+    echo "Runner check failed. Keeping current service state." >&2
+    exit 1
+fi
+
+if [[ $decision == offline ]]; then
+    rm -f "$idle"
+    if [[ -f $offline ]]; then
+        systemctl start "$unit"
+    else
+        touch "$offline"
+    fi
+    exit 0
+fi
+
+rm -f "$offline"
+if [[ $decision != idle ]] || ! systemctl is-active --quiet "$unit"; then
+    rm -f "$idle"
+    exit 0
+fi
+
+# Give new jobs time to appear in GitHub and check the local worker at stop time.
+if [[ ! -f $idle ]]; then
+    touch "$idle"
+elif pgrep -u faina-runner -x Runner.Worker >/dev/null; then
+    rm -f "$idle"
+elif [[ $? == 1 ]]; then
+    systemctl stop "$unit"
+    rm -f "$idle"
+else
+    rm -f "$idle"
+    exit 1
+fi

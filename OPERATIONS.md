@@ -66,7 +66,7 @@ and obtain approval before using it, rather than treating it as an offline check
 
 ## Faina GitHub Actions runners
 
-`bedrin/faina` can target either Netcup or OVH with `runs-on: faina-vps`.
+`bedrin/faina` uses `runs-on: faina-vps` for the desktop pool, Netcup and OVH.
 Each runner takes one job at a time. GitHub can send a new job to whichever
 runner is online and idle. An interrupted job must be rerun.
 
@@ -96,7 +96,65 @@ limited to trusted workflows. Check the service with
 `systemctl status bedrin-faina-runner` and check job routing under the
 repository's **Settings → Actions → Runners**.
 
-To roll back on either host, disable and stop `bedrin-faina-runner.service`,
+### Automatic Faina fallback
+
+First [register the Ubuntu worker](hyperv/ubuntu-worker/README.md#optional-github-actions-runners).
+Check for four online runners named `bedrin-ubuntu-worker` and its
+`-2`, `-3`, `-4` siblings, all with the label `faina-vps`. Check that
+`vpn-netcup` and `apps-ovh` have that label too. Correct existing labels in
+GitHub before rollout. The controller needs the current playbook and all
+three `playbooks/templates/bedrin-faina-fallback.*.j2` files.
+
+Create a fine-grained GitHub token restricted to `bedrin/faina` with
+**Administration → Read-only** for [listing repository runners](https://docs.github.com/en/rest/actions/self-hosted-runners#list-self-hosted-runners-for-a-repository).
+On the controller, use the existing age identity and a private editor without
+swap or backups. In the following Bash example replace the encrypted placeholder
+in the SOPS editor with the read token. Skip creation if the file exists.
+
+```bash
+set -o noclobber
+printf '%s\n' 'faina_runner_read_token: REPLACE_IN_SOPS_EDITOR' |
+  sops encrypt --age "$(age-keygen -y "$SOPS_AGE_KEY_FILE")" --input-type yaml --output-type yaml /dev/stdin > secrets/faina-runner.sops.yml
+set +o noclobber
+sops edit secrets/faina-runner.sops.yml
+```
+
+Only the encrypted file belongs in Git. Ansible decrypts on the controller
+and installs a root-only header on each host. Renew before expiration and
+reapply on both hosts. Existing VPS registrations need no registration token.
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/github-runner.yml --syntax-check
+ansible-playbook -i inventory/hosts.yml playbooks/github-runner.yml --limit vpn-netcup -e runner_fallback=true
+# After Netcup acceptance
+ansible-playbook -i inventory/hosts.yml playbooks/github-runner.yml --limit apps-ovh -e runner_fallback=true
+```
+
+On each VPS check `systemctl status bedrin-faina-fallback.timer`,
+`sudo journalctl -u bedrin-faina-fallback.service -n 20` and
+`systemctl is-active bedrin-faina-runner.service`. With a desktop runner
+online, expect the idle VPS runner to stop after two checks. For a live test,
+wait for all desktop jobs to finish, shut down the VM, verify the VPS starts,
+then restart the VM and verify the VPS returns to standby. Test Netcup before
+OVH. A busy VPS should finish its job before stopping.
+
+The timer polls every minute. Two consecutive observations with no online
+`bedrin-ubuntu-worker` runner (including numeric suffixes) carrying
+`faina-vps` start the VPS service.
+Busy desktop runners count as online. On recovery two idle observations plus
+a local worker process check allow the VPS to stop. GitHub may still assign
+jobs to either pool during transitions. A job assigned between the last check
+and shutdown can be interrupted. Rerun interrupted jobs. API errors, incomplete
+lists (including over 100 runners) or missing VPS registration preserve the
+current state and log an error. After reboot, fallback waits for valid checks.
+
+Reapplication preserves fallback mode. To return to always-on operation, run
+the same playbook with `-e runner_fallback=false` on each host. This removes
+the monitor and read token from the host and enables the runner at boot.
+
+### Remove a VPS runner
+
+First roll back automatic fallback on that host. Then disable and stop `bedrin-faina-runner.service`,
 then remove that host's runner in GitHub. To uninstall, delete the unit and
 `/opt/github-runner` and reload systemd. Remove `/etc/bedrin-faina-runner.nft`
 and remove only its table with `sudo nft delete table inet bedrin_faina_runner`.

@@ -3,6 +3,7 @@
   hosts: netcup:ovh
   become: true
   serial: 1
+  any_errors_fatal: true
   vars:
     runner_user: faina-runner
     runner_uid: 61001
@@ -12,6 +13,7 @@
     runner_version: '2.338.2'
     runner_checksum: baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
     runner_archive: "actions-runner-linux-x64-{{ runner_version }}.tar.gz"
+    runner_fallback: "{{ fallback_timer.stat.exists }}"
   tasks:
     - name: Check that the host supports the pinned runner archive
       ansible.builtin.assert:
@@ -21,6 +23,40 @@
       ansible.builtin.stat:
         path: "{{ runner_dir }}/.runner"
       register: runner_registration
+
+    - name: Preserve the chosen scheduling mode on ordinary reapplication
+      ansible.builtin.stat:
+        path: /etc/systemd/system/bedrin-faina-fallback.timer
+      register: fallback_timer
+
+    - name: Check fallback credentials before changing the runner
+      when: runner_fallback | bool
+      block:
+        - name: Load the repository read token on the controller
+          community.sops.load_vars:
+            file: "{{ playbook_dir }}/../secrets/faina-runner.sops.yml"
+            name: faina_secrets
+          no_log: true
+
+        - name: Verify the token can read the Faina runner list from this VPS
+          ansible.builtin.uri:
+            url: https://api.github.com/repos/bedrin/faina/actions/runners?per_page=100
+            headers:
+              Authorization: "Bearer {{ faina_secrets.faina_runner_read_token }}"
+            follow_redirects: none
+            timeout: 20
+          no_log: true
+          check_mode: false
+          register: runner_list
+
+        - name: Require complete results and a registered desktop pool
+          ansible.builtin.assert:
+            that:
+              - runner_list.json.total_count == runner_list.json.runners | length
+              - >-
+                runner_list.json.runners | selectattr('name', 'match', '^bedrin-ubuntu-worker(-[0-9]+)*$')
+                | map(attribute='labels') | flatten | selectattr('name', 'equalto', 'faina-vps') | list | length > 0
+            fail_msg: Register the desktop runners with faina-vps first and check the 100-runner API limit.
 
     - name: Require a short-lived token for a new registration
       ansible.builtin.assert:
@@ -186,9 +222,99 @@
       ansible.builtin.command: systemd-analyze verify /etc/systemd/system/bedrin-faina-runner.service
       changed_when: false
 
-    - name: Enable the runner service and apply unit changes
+    - name: Configure automatic VPS fallback
+      when: runner_fallback | bool
+      block:
+        - name: Install availability check tools
+          ansible.builtin.apt:
+            name: [curl, jq, procps]
+            install_recommends: false
+
+        - name: Keep the GitHub request header readable only by root
+          ansible.builtin.copy:
+            content: "Authorization: Bearer {{ faina_secrets.faina_runner_read_token }}\n"
+            dest: /etc/bedrin-faina-github-header
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+          diff: false
+
+        - name: Install the fallback check
+          ansible.builtin.template:
+            src: bedrin-faina-fallback.sh.j2
+            dest: /usr/local/sbin/bedrin-faina-fallback
+            mode: '0755'
+            owner: root
+            group: root
+            validate: /bin/bash -n %s
+
+        - name: Install fallback units
+          ansible.builtin.template:
+            src: "bedrin-faina-fallback.{{ item }}.j2"
+            dest: "/etc/systemd/system/bedrin-faina-fallback.{{ item }}"
+            owner: root
+            group: root
+            mode: '0644'
+          loop: [service, timer]
+
+        - name: Verify fallback units
+          ansible.builtin.command: >-
+            systemd-analyze verify /etc/systemd/system/bedrin-faina-fallback.service
+            /etc/systemd/system/bedrin-faina-fallback.timer
+          changed_when: false
+          when: not ansible_check_mode
+
+        - name: Enable the fallback timer
+          ansible.builtin.systemd_service:
+            name: bedrin-faina-fallback.timer
+            enabled: true
+            daemon_reload: true
+            state: started
+
+        - name: Check runner availability immediately
+          ansible.builtin.systemd_service:
+            name: bedrin-faina-fallback.service
+            state: started
+
+        - name: Delegate startup to the timer without interrupting active jobs
+          ansible.builtin.systemd_service:
+            name: bedrin-faina-runner.service
+            enabled: false
+
+    - name: Restore normal startup when fallback is explicitly disabled
+      when: fallback_timer.stat.exists and not (runner_fallback | bool)
+      block:
+        - name: Stop automatic scheduling
+          ansible.builtin.systemd_service:
+            name: bedrin-faina-fallback.timer
+            state: stopped
+            enabled: false
+
+        - name: Wait for an in-progress check to finish
+          ansible.builtin.command: systemctl show -p ActiveState --value bedrin-faina-fallback.service
+          register: fallback_state
+          until: fallback_state.stdout in ['inactive', 'failed']
+          retries: 30
+          delay: 2
+          changed_when: false
+
+        - name: Remove fallback files and read token
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/bedrin-faina-github-header
+            - /etc/systemd/system/bedrin-faina-fallback.service
+            - /etc/systemd/system/bedrin-faina-fallback.timer
+            - /usr/local/sbin/bedrin-faina-fallback
+            - /run/bedrin-faina-fallback/offline
+            - /run/bedrin-faina-fallback/idle
+
+    - name: Enable the always-on runner service and apply unit changes
       ansible.builtin.systemd_service:
         name: bedrin-faina-runner.service
-        daemon_reload: "{{ runner_unit.changed }}"
+        daemon_reload: "{{ runner_unit.changed or fallback_timer.stat.exists }}"
         enabled: true
         state: "{{ 'restarted' if runner_unit.changed or runner_firewall.changed else 'started' }}"
+      when: not (runner_fallback | bool)

@@ -4,9 +4,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-User=worker-runner
-WorkingDirectory=/opt/bedrin-worker-runner
-ExecStart=/opt/bedrin-worker-runner/bin/runsvc.sh
+User={{ worker_runner_user }}
+WorkingDirectory={{ worker_runner_dir }}
+ExecStart={{ worker_runner_dir }}/bin/runsvc.sh
 Restart=on-failure
 RestartSec=10s
 KillSignal=SIGTERM
@@ -17,7 +17,7 @@ ProtectHome=yes
 InaccessiblePaths=-/run/user -/run/docker.sock
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/opt/bedrin-worker-runner
+ReadWritePaths={{ worker_runner_dir }}
 UMask=0077
 
 [Install]

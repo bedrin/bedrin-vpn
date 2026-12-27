@@ -4,7 +4,7 @@
   gather_facts: false
   become: true
   vars:
-    worker_name: bedrin-ubuntu-worker-1
+    worker_name: bedrin-ubuntu-worker
     worker_admin_home: /home/worker-admin
     worker_chatgpt_deb: chatgpt_26.1218.51550_amd64.deb
     worker_chatgpt_pool: https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt
@@ -91,6 +91,22 @@
           ansible.builtin.apt:
             deb: "/var/cache/{{ worker_chatgpt_deb }}"
 
-    - name: Configure the optional repository runner
-      ansible.builtin.include_tasks: runner.yml
+    - name: Configure repository runners
       when: worker_runner_repository is defined or worker_runner_label is defined
+      block:
+        - name: Validate runner settings
+          ansible.builtin.assert:
+            that:
+              - (worker_runner_repository | default('')) is match('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+              - (worker_runner_label | default('')) is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$')
+              - (worker_runner_count | default(1) | string) in ['1', '2', '3', '4']
+
+        - name: Install the runner runtime and Faina build tools
+          ansible.builtin.apt:
+            name: [libicu78, make, bubblewrap, fonts-liberation, fonts-noto-color-emoji]
+
+        - name: Configure each runner
+          ansible.builtin.include_tasks: runner.yml
+          loop: "{{ range(1, (worker_runner_count | default(1) | int) + 1) | list }}"
+          loop_control:
+            loop_var: worker_runner_index

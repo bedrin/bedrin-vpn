@@ -2,21 +2,23 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z')]
-    [string]$VmName = 'bedrin-ubuntu-worker-1',
+    [string]$VmName = 'bedrin-ubuntu-worker',
     [string]$SwitchName = 'Default Switch',
     [string]$StoragePath,
-    [ValidateRange(2, 256)][int]$Cpu = 8,
-    [ValidateRange(6, 1024)][int]$RamGiB = 24,
+    [ValidateRange(2, 256)][int]$Cpu = 6,
+    [ValidateRange(6, 1024)][int]$RamGiB = 16,
     [ValidateRange(32, 4096)][int]$DiskGiB = 200,
-    [string]$SshPublicKeyPath = "$env:USERPROFILE\.ssh\id_ed25519.pub",
+    [string]$SshPublicKeyPath = "$env:USERPROFILE\.ssh\bedrin-ubuntu-worker.pub",
     [switch]$ApplyOnly,
     [ipaddress]$GuestIp,
-    [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z')][string]$RunnerRepository,
-    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\z')][string]$RunnerLabel
+    [ValidateRange(1, 4)]
+    [int]$RunnerCount = 4,
+    [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z')][string]$RunnerRepository = 'bedrin/faina',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\z')][string]$RunnerLabel = 'faina-vps',
+    [switch]$SkipRunner
 )
 
 $ErrorActionPreference = 'Stop'
-if ([bool]$RunnerRepository -ne [bool]$RunnerLabel) { throw 'Supply both runner inputs to enable registration.' }
 if ($GuestIp -and (!$ApplyOnly -or $GuestIp.AddressFamily -ne 'InterNetwork')) {
     throw 'Use -GuestIp with -ApplyOnly and an IPv4 address.'
 }
@@ -24,6 +26,10 @@ $hostSettings = Get-VMHost
 $vm = Get-VM | Where-Object Name -eq $VmName
 $ssh = (Get-Command ssh.exe -CommandType Application).Source
 $scp = (Get-Command scp.exe -CommandType Application).Source
+$identity = $SshPublicKeyPath -replace '\.pub$', ''
+if ($identity -eq $SshPublicKeyPath -or !(Test-Path -LiteralPath $identity -PathType Leaf)) {
+    $identity = $null
+}
 
 if ($ApplyOnly) {
     if (!$vm -or $vm.State -ne 'Running') { throw 'Start the existing worker in Hyper-V before reapplying.' }
@@ -167,6 +173,7 @@ $sshOptions = @(
     '-o', "HostKeyAlias=$VmName", '-o', 'HostKeyAlgorithms=ssh-ed25519',
     '-o', 'PreferredAuthentications=publickey', '-o', 'ConnectTimeout=10'
 )
+if ($identity) { $sshOptions += @('-i', $identity, '-o', 'IdentitiesOnly=yes') }
 $remoteDir = ".worker-$([guid]::NewGuid().ToString('N'))"
 & $ssh @sshOptions -o StrictHostKeyChecking=ask $target "mkdir -m 700 $remoteDir"
 if ($LASTEXITCODE) { throw 'SSH verification or authentication failed. See the runbook before reapplying.' }
@@ -174,9 +181,9 @@ if ($LASTEXITCODE) { throw 'SSH verification or authentication failed. See the r
 $sshOptions += @('-o', 'StrictHostKeyChecking=yes')
 $files = @('inventory.yml', 'worker.yml')
 $play = "ansible-playbook -i inventory.yml worker.yml --connection=local -e ansible_host=127.0.0.1 -e worker_name=$VmName"
-if ($RunnerRepository) {
+if (!$SkipRunner) {
     $files += @('runner.yml', 'bedrin-worker-runner.service')
-    $play += " -e worker_runner_repository=$RunnerRepository -e worker_runner_label=$RunnerLabel"
+    $play += " -e worker_runner_repository=$RunnerRepository -e worker_runner_label=$RunnerLabel -e worker_runner_count=$RunnerCount"
 }
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -189,6 +196,23 @@ try {
 # Older guests built before ansible-core was included can also use -ApplyOnly.
 $bootstrap = 'command -v ansible-playbook >/dev/null || (sudo apt-get update && sudo apt-get install -y ansible-core)'
 $cleanup = "rm -- $($files -join ' ') && cd .. && rmdir $remoteDir"
-& $ssh @sshOptions -t $target "cd $remoteDir && ($bootstrap) && $play && $cleanup"
+$command = "cd $remoteDir && ($bootstrap) && $play && $cleanup"
+if (!$SkipRunner -and (Get-Command gh.exe -ErrorAction SilentlyContinue)) {
+    # Send the short-lived token only through the verified SSH session.
+    $token = gh.exe api --method POST "repos/$RunnerRepository/actions/runners/registration-token" --jq .token
+    if (!$LASTEXITCODE -and $token) {
+        try {
+            $token | & $ssh @sshOptions -T $target "read -r FAINA_RUNNER_TOKEN && export FAINA_RUNNER_TOKEN && $command"
+        } finally {
+            Remove-Variable token
+        }
+    } else {
+        Write-Warning 'GitHub CLI could not obtain a token. Ansible will prompt if registration is needed.'
+        & $ssh @sshOptions -t $target $command
+    }
+} else {
+    & $ssh @sshOptions -t $target $command
+}
 if ($LASTEXITCODE) { throw "Provisioning failed in $remoteDir. Retry with -ApplyOnly -VmName $VmName after correcting the error." }
-Write-Host "To set the desktop password, run: ssh.exe -t -o StrictHostKeyChecking=yes -o HostKeyAlias=$VmName $target sudo passwd worker-admin"
+$identityOption = if ($identity) { '-i "' + $identity + '" ' } else { '' }
+Write-Host "To set the desktop password, run: ssh.exe -t ${identityOption}-o StrictHostKeyChecking=yes -o HostKeyAlias=$VmName $target sudo passwd worker-admin"
