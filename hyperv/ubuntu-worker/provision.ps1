@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
-    [ValidatePattern('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')]
+    [ValidatePattern('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z')]
     [string]$VmName = 'bedrin-ubuntu-worker-1',
     [string]$SwitchName = 'Default Switch',
     [string]$StoragePath,
@@ -11,8 +11,8 @@ param(
     [string]$SshPublicKeyPath = "$env:USERPROFILE\.ssh\id_ed25519.pub",
     [switch]$ApplyOnly,
     [ipaddress]$GuestIp,
-    [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')][string]$RunnerRepository,
-    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$')][string]$RunnerLabel
+    [ValidatePattern('^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\z')][string]$RunnerRepository,
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\z')][string]$RunnerLabel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,8 +22,8 @@ if ($GuestIp -and (!$ApplyOnly -or $GuestIp.AddressFamily -ne 'InterNetwork')) {
 }
 $hostSettings = Get-VMHost
 $vm = Get-VM | Where-Object Name -eq $VmName
-& wsl.exe --cd $PSScriptRoot --exec sh -c 'test -r worker.yml && command -v ansible-playbook && command -v ssh && command -v ssh-keyscan'
-if ($LASTEXITCODE) { throw 'The default WSL distribution needs Ansible, OpenSSH and access to this checkout.' }
+$ssh = (Get-Command ssh.exe -CommandType Application).Source
+$scp = (Get-Command scp.exe -CommandType Application).Source
 
 if ($ApplyOnly) {
     if (!$vm -or $vm.State -ne 'Running') { throw 'Start the existing worker in Hyper-V before reapplying.' }
@@ -42,9 +42,16 @@ if ($ApplyOnly) {
 
     $computer = Get-CimInstance Win32_ComputerSystem
     $os = Get-CimInstance Win32_OperatingSystem
-    if (!$computer.HypervisorPresent -or $computer.SystemType -ne 'x64-based PC' -or
-        $Cpu -gt $computer.NumberOfLogicalProcessors -or $os.FreePhysicalMemory * 1KB -lt ($RamGiB + 4) * 1GB) {
-        throw 'Need active x64 Hyper-V, sufficient logical CPUs, and guest RAM plus 4 GiB available for Windows.'
+    if (!$computer.HypervisorPresent -or $computer.SystemType -ne 'x64-based PC') {
+        throw 'The worker requires an x64 Windows host with active Hyper-V.'
+    }
+    if ($Cpu -gt $computer.NumberOfLogicalProcessors) {
+        throw "Requested $Cpu vCPUs, but Windows reports $($computer.NumberOfLogicalProcessors) logical CPUs. Reduce -Cpu."
+    }
+    $freeRamGiB = $os.FreePhysicalMemory / 1MB
+    $requiredRamGiB = $RamGiB + 4
+    if ($freeRamGiB -lt $requiredRamGiB) {
+        throw ('Windows has {0:N2} GiB of RAM available. This build requires {1} GiB ({2} GiB for the VM plus 4 GiB for Windows). Free up RAM or reduce -RamGiB.' -f $freeRamGiB, $requiredRamGiB, $RamGiB)
     }
 
     if (!$StoragePath) { $StoragePath = $hostSettings.VirtualMachinePath }
@@ -118,6 +125,9 @@ if ($ApplyOnly) {
 }
 
 $deadline = (Get-Date).AddMinutes(8)
+$sshReady = $false
+$lastGuestIp = $null
+Write-Host "Waiting up to 8 minutes for SSH from Windows to '$VmName'."
 do {
     $ips = if ($GuestIp) { $GuestIp.IPAddressToString } else {
         Get-VMNetworkAdapter -VM $vm | Select-Object -ExpandProperty IPAddresses |
@@ -126,24 +136,59 @@ do {
     }
     if (@($ips).Count -gt 1) { throw 'Multiple guest IPv4 addresses. Reapply with -GuestIp from the VM console.' }
     if ($ips) {
-        $keyScan = & wsl.exe --exec ssh-keyscan -T 3 -t ed25519 $ips 2>$null
-        if ($keyScan) { break }
+        if ($ips -ne $lastGuestIp) {
+            Write-Host "Checking $ips on TCP port 22 from Windows."
+        }
+        $lastGuestIp = $ips
+        $client = [Net.Sockets.TcpClient]::new()
+        try {
+            $sshReady = $client.ConnectAsync($ips, 22).Wait(3000)
+        } catch [System.AggregateException] {
+            # The guest can acquire an IP before sshd starts.
+            if ($_.Exception.InnerException -isnot [Net.Sockets.SocketException]) { throw }
+        } finally {
+            $client.Dispose()
+        }
+        if ($sshReady) { break }
     }
     Start-Sleep -Seconds 5
 } while ((Get-Date) -lt $deadline)
-if (!$keyScan) { throw 'Guest SSH discovery timed out. Use VMConnect to check the guest and reapply with -GuestIp.' }
+if (!$sshReady) {
+    $retry = "Check '$VmName' in VMConnect (Ctrl+Alt+F3), then retry with -ApplyOnly -VmName $VmName -GuestIp <console IPv4>."
+    if (!$lastGuestIp) {
+        throw "Hyper-V reported no usable IPv4 address for '$VmName' within 8 minutes. $retry"
+    }
+    throw "Windows could not connect to port 22 on $lastGuestIp within 8 minutes. $retry"
+}
 
 Write-Host "Guest IPv4 $ips. For a new host key, compare its fingerprint with the VMConnect tty3 banner."
-& wsl.exe --exec ssh -o StrictHostKeyChecking=ask -o "HostKeyAlias=$VmName" -o HostKeyAlgorithms=ssh-ed25519 `
-    -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o ConnectTimeout=10 "worker-admin@$ips" true
+$target = "worker-admin@$ips"
+$sshOptions = @(
+    '-o', "HostKeyAlias=$VmName", '-o', 'HostKeyAlgorithms=ssh-ed25519',
+    '-o', 'PreferredAuthentications=publickey', '-o', 'ConnectTimeout=10'
+)
+$remoteDir = ".worker-$([guid]::NewGuid().ToString('N'))"
+& $ssh @sshOptions -o StrictHostKeyChecking=ask $target "mkdir -m 700 $remoteDir"
 if ($LASTEXITCODE) { throw 'SSH verification or authentication failed. See the runbook before reapplying.' }
 
-$ansibleArgs = @(
-    '--ssh-common-args', "-o StrictHostKeyChecking=yes -o HostKeyAlias=$VmName -o HostKeyAlgorithms=ssh-ed25519",
-    '--extra-vars', "ansible_host=$ips worker_name=$VmName"
-)
+$sshOptions += @('-o', 'StrictHostKeyChecking=yes')
+$files = @('inventory.yml', 'worker.yml')
+$play = "ansible-playbook -i inventory.yml worker.yml --connection=local -e ansible_host=127.0.0.1 -e worker_name=$VmName"
 if ($RunnerRepository) {
-    $ansibleArgs += @('--extra-vars', "worker_runner_repository=$RunnerRepository worker_runner_label=$RunnerLabel")
+    $files += @('runner.yml', 'bedrin-worker-runner.service')
+    $play += " -e worker_runner_repository=$RunnerRepository -e worker_runner_label=$RunnerLabel"
 }
-& wsl.exe --cd $PSScriptRoot --exec ansible-playbook -i inventory.yml worker.yml @ansibleArgs
-if ($LASTEXITCODE) { throw 'Ansible failed. Use -ApplyOnly after correcting the error.' }
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    & $scp @sshOptions @files "${target}:$remoteDir/"
+    if ($LASTEXITCODE) { throw 'Failed to copy the worker playbook.' }
+} finally {
+    Pop-Location
+}
+
+# Older guests built before ansible-core was included can also use -ApplyOnly.
+$bootstrap = 'command -v ansible-playbook >/dev/null || (sudo apt-get update && sudo apt-get install -y ansible-core)'
+$cleanup = "rm -- $($files -join ' ') && cd .. && rmdir $remoteDir"
+& $ssh @sshOptions -t $target "cd $remoteDir && ($bootstrap) && $play && $cleanup"
+if ($LASTEXITCODE) { throw "Provisioning failed in $remoteDir. Retry with -ApplyOnly -VmName $VmName after correcting the error." }
+Write-Host "To set the desktop password, run: ssh.exe -t -o StrictHostKeyChecking=yes -o HostKeyAlias=$VmName $target sudo passwd worker-admin"

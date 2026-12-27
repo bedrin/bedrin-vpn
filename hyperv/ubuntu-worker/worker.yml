@@ -25,8 +25,15 @@
           - ansible_facts['architecture'] == 'x86_64'
 
     - name: Wait for first-boot cloud-init
-      ansible.builtin.command: cloud-init status --wait
+      ansible.builtin.command: cloud-init status --wait --long
+      register: worker_cloud_init
       changed_when: false
+      failed_when: worker_cloud_init.rc not in [0, 2]
+
+    - name: Report recoverable cloud-init warnings
+      ansible.builtin.debug:
+        msg: "{{ worker_cloud_init.stdout_lines }}"
+      when: worker_cloud_init.rc == 2
 
   tasks:
     - name: Install Git, GitHub CLI and package tooling
