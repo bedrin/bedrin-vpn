@@ -13,14 +13,6 @@
     wordpress_offline_images: false
     wordpress_release_dir: >-
       {{ wordpress_deploy_dir }}/releases/{{ wordpress_release_id }}
-    wordpress_compose_files: >-
-      {{ [wordpress_deploy_dir ~ '/compose.yml'] +
-      ([wordpress_deploy_dir ~ '/images-offline.yml']
-       if wordpress_offline_images | bool else []) +
-      ([wordpress_deploy_dir ~ '/warpgate-compose.yml']
-       if warpgate_public_enabled | bool else []) +
-      ([wordpress_deploy_dir ~ '/connect-compose.yml']
-       if clients_site_enabled | default(false) | bool else []) }}
 
   pre_tasks:
     - name: Require the provisioned OVH host and an explicit immutable release
@@ -264,6 +256,9 @@
       vars:
         clients_caddy_dir: "{{ wordpress_deploy_dir }}"
       when: clients_site_enabled | default(false) | bool
+
+    - name: Retain deployed Caddy overlays in the canonical Compose file list
+      ansible.builtin.import_tasks: tasks/wordpress-compose.yml
 
     - name: Install separate production paths for Compose
       ansible.builtin.copy:

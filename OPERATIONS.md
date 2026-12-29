@@ -334,6 +334,7 @@ OVH `apps-ovh` / `57.131.201.160`, Ubuntu 26.04 amd64:
 | Warpgate | `/opt/bedrin-infra/warpgate` | `/var/lib/bedrin-infra/warpgate`; `bedrin-warpgate` |
 | AmneziaWG | `/opt/bedrin-infra/amneziawg` (base + public override) | `bedrin-amneziawg`; MTU 1280 |
 | Connect | `/opt/bedrin-infra/wordpress-production/connect-*` | `/var/lib/bedrin-infra/connect`; existing Caddy |
+| [Krakestra Head](#krakestra-head) | `/opt/bedrin-infra/krakestra` | `bedrin-krakestra` after activation, no data volume |
 | Shared guard | `/opt/bedrin-infra/network/filter.nft` | `bedrin-ovh-network` |
 
 WordPress 7.1.3 / PHP 8.3.35 / MySQL 8.4.11, release `20261015-media02`;
@@ -405,11 +406,14 @@ No `trusted_proxies`: Caddy replaces client XFF, fixes forwarded host/proto and
 removes Forwarded/X-Real-IP. The guard blocks direct backend access except trusted
 root/`bedrin` recovery. WebSockets use Caddy's normal reverse proxy.
 
-WordPress writes the **complete** `COMPOSE_FILE` to `production.env`: base,
-Warpgate overlay, then Connect overlay. Both normal WordPress/Warpgate preparation
-paths retain the Connect wrapper/mounts when `clients_site_enabled:true` in OVH
-inventory. Do not manually append overlays or run bare `docker compose -f
-compose.yml up` against this shared project. The root wrapper imports Warpgate,
+WordPress and Krakestra share the complete `COMPOSE_FILE` calculation in
+`playbooks/tasks/wordpress-compose.yml`. WordPress renders `production.env`
+with the base, optional offline images, Warpgate, Connect and, when installed,
+the Krakestra overlay. Initial Head activation updates only this list and backs
+up the previous environment. Warpgate and Connect preparations leave the outer
+wrapper and environment intact. Private recovery without Connect omits Head.
+Do not append overlays manually or use bare `docker compose -f compose.yml up`
+on this shared project. Krakestra imports Connect, which imports Warpgate,
 which imports the blog/demo configuration. Separate publication/removal of
 invitation ciphertext remains in CLIENTS; it is not part of this audit.
 
@@ -429,11 +433,16 @@ wrapper/pin/static mounts. Do not use the old Warpgate-only mount list for a
 Connect-enabled candidate:
 
 ```bash
-# OVH root shell; creates a short-lived validation container, not read-only audit.
+# OVH root shell. Select the outermost installed public wrapper.
 P=/opt/bedrin-infra/wordpress-production
+K=/opt/bedrin-infra/krakestra
+set -- -v "$P/connect.Caddyfile:/etc/caddy/Caddyfile:ro"
+if grep -Fq "$K/caddy-compose.yml" "$P/production.env"; then
+  set -- -v "$K/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$P/connect.Caddyfile:/etc/caddy/connect.Caddyfile:ro"
+fi
 docker run --rm --pull=never --network none --read-only --tmpfs /data --tmpfs /config \
   --env-file "$P/production.env" \
-  -v "$P/connect.Caddyfile:/etc/caddy/Caddyfile:ro" \
+  "$@" \
   -v "$P/warpgate.Caddyfile:/etc/caddy/warpgate.Caddyfile:ro" \
   -v "$P/Caddyfile:/etc/caddy/wordpress.Caddyfile:ro" \
   -v "$P/warpgate.crt:/etc/caddy/warpgate.crt:ro" \
@@ -441,12 +450,236 @@ docker run --rm --pull=never --network none --read-only --tmpfs /data --tmpfs /c
   caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f \
   validate --config /etc/caddy/Caddyfile --adapter caddyfile
 # Only after validation/review, recreate ONLY Caddy; retain its /data.
-docker compose --project-directory "$P" --env-file "$P/production.env" up -d --no-deps --pull never caddy
+docker compose --project-directory "$P" --env-file "$P/production.env" up -d --no-deps --pull never --force-recreate caddy
 ```
 
 For offline recovery use preserved `bedrin-dr:caddy-2.11.7` instead. Never use
-`compose down` to update the shared proxy. Verify blog, demo, console and Connect
+`compose down` to update the shared proxy. Verify blog, demo, console, Connect and any active Head
 afterward; preserve the previous wrapper/overlays/environment as rollback.
+
+## Krakestra Head
+
+One Head routes ChatGPT MCP requests and outbound Arm WebSockets on
+`krakestra.bedrin.me`. It runs in its own Compose project, UID 65532, with
+a read-only filesystem, 256 MiB memory, 128 PIDs and three 10 MiB logs.
+Systemd supervises the attached project and loads its dedicated nftables
+table before every start. Keep Docker restart disabled for this reason.
+See [network boundaries](ARCHITECTURE.md#krakestra) and
+[recovery](DISASTER_RECOVERY.md#krakestra-head-recovery).
+
+### Build, deploy and upgrade
+
+On the Mac from `bedrin-vpn`, use the sibling checkout and Docker Desktop.
+The image tag in `apps/krakestra/compose.yml` is the full Git commit.
+For an upgrade use `git -C ../krakestra fetch origin`, review the new release,
+and set the tag to the output of `git -C ../krakestra rev-parse 'RELEASE^{commit}'`
+with the reviewed revision in place of `RELEASE`. Repeat the build and deploy.
+Keep the previous image
+and archive. The Dockerfile uses a moving Go base tag, so preserve the archive
+for an exact image restore. Check wire compatibility with every Arm.
+
+```bash
+set -eo pipefail
+umask 077
+export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
+KDIR="$HOME/Library/Application Support/bedrin-infra/krakestra"
+mkdir -p "$KDIR"
+IMAGE=$(docker compose -f apps/krakestra/compose.yml config --no-env-resolution --images)
+REV=${IMAGE##*:}
+test "$(git -C ../krakestra rev-parse "$REV^{commit}")" = "$REV"
+if test ! -f "$KDIR/$REV.tar"; then
+  git -C ../krakestra archive "$REV" | docker build --platform linux/amd64 --provenance=false \
+    --label "org.opencontainers.image.revision=$REV" -t "$IMAGE" -
+  docker save -o "$KDIR/$REV.tar.partial" "$IMAGE"
+  mv "$KDIR/$REV.tar.partial" "$KDIR/$REV.tar"
+fi
+ansible-playbook -i inventory/hosts.yml playbooks/krakestra.yml --syntax-check
+ansible-lint --offline playbooks/krakestra.yml playbooks/wordpress-production.yml
+dig +short krakestra.bedrin.me A
+```
+
+Expect only `57.131.201.160` and no conflicting AAAA. On first installation,
+restore the existing public Caddy, Connect, Warpgate and OVH guard first.
+Check existing sites, free bridge ranges, SSH and certificate storage.
+The optional `--tags prepare` stages the image, nonsecret files and empty
+internal bridge before first login setup. It validates Caddy without starting
+Head or publishing the route. Use the complete playbook for activation and
+all subsequent deployments.
+
+[Register an OAuth App](https://github.com/settings/applications/new) as
+`bedrin`, name `Krakestra`, homepage `https://krakestra.bedrin.me`, callback
+`https://krakestra.bedrin.me/oauth/github/callback`. Leave device flow off.
+Generate a client secret. Fill `github_client_id` and `github_client_secret`
+in the private editor, keeping both generated Krakestra values intact.
+No repository scopes or PAT are needed.
+
+```bash
+SOPS_EDITOR='vim -n -i NONE' sops edit secrets/krakestra.sops.yml
+ansible-playbook -i inventory/hosts.yml playbooks/krakestra.yml --limit apps-ovh
+```
+
+Run the editor only for initial setup or rotation. Commit only SOPS ciphertext.
+Ansible transfers missing images over SSH, checks platform and revision, and
+installs root-only `head.env` under the private deployment directory. It checks
+Head and the complete Caddy configuration, waits for private health, validates
+the merged Compose files, recreates only Caddy if necessary and checks HTTPS.
+Proxy recreation briefly interrupts existing connections. Use the normal public
+inventory. With verified offline image aliases add `-e wordpress_offline_images=true`
+and ensure the Caddy validation image is available. Never print Head's
+environment or the resolved Compose model. Docker administrators can read both.
+
+### Mac Arm and ChatGPT
+
+Use a matching verified Arm binary. On this Mac the release checkout contains
+`bin/krakestra-arm`. Use `make build` with Go installed if rebuilding it.
+Sign in to Codex locally. Start with one read-only project. Review any existing
+Arm configuration before replacing it. The Arm account can read personal
+files accessible to that user, so keep its project list and permissions small.
+
+```bash
+cd /Users/bedrin/work/krakestra
+ssh-add -l -E sha256
+# Unlock locally if the matching key is absent
+ssh-add ~/.ssh/id_ed25519
+mkdir -p "$HOME/.local/bin" "$HOME/.config/krakestra"
+chmod 700 "$HOME/.config/krakestra"
+install -m 755 bin/krakestra-arm deploy/krakestra-launch "$HOME/.local/bin/"
+(umask 077; set -C; cat > "$HOME/.config/krakestra/arm.yaml" <<'YAML'
+name: macbook
+head: wss://krakestra.bedrin.me/arms
+identity: /Users/bedrin/.ssh/id_ed25519.pub
+allowed_users:
+  - issuer: https://krakestra.bedrin.me
+    subject: "github:4654384"
+projects:
+  krakestra: /Users/bedrin/work/krakestra
+permissions:
+  krakestra: read-only
+YAML
+)
+"$HOME/.local/bin/krakestra-launch" -check
+"$HOME/.local/bin/krakestra-launch" -check-codex
+"$HOME/.local/bin/krakestra-launch"
+```
+
+Expect `SHA256:MocHYl8kPkllHspBn2ssjeY1A45FGO82nRVgoQKG+fE`, then
+`arm connected`. Stop the foreground process with Ctrl+C before optionally
+installing [the upstream LaunchAgent](https://github.com/bedrin/krakestra#macos).
+The agent must have the same unlocked key and `SSH_AUTH_SOCK`.
+
+From `bedrin-vpn` copy just the pre-registered MCP client secret to the
+Mac clipboard. Use a private session without clipboard history or sync.
+Clear it with `pbcopy </dev/null` immediately after pasting.
+
+```bash
+cd /Users/bedrin/work/bedrin-vpn
+export SOPS_AGE_KEY_FILE="$HOME/Library/Application Support/sops/age/keys.txt"
+sops decrypt --extract '["krakestra_client_secret"]' secrets/krakestra.sops.yml | pbcopy
+```
+
+In [ChatGPT Plugins](https://chatgpt.com/plugins) choose **+ → Add custom MCP
+server**, name **Krakestra**, URL `https://krakestra.bedrin.me/mcp`, OAuth
+with static credentials, client ID `krakestra-chatgpt` and the copied secret.
+Scope is `krakestra:use`. Keep both GitHub credentials on the Head.
+Confirm the redirect matches `https://chatgpt.com/connector_platform_oauth_redirect`.
+If ChatGPT displays a specific `https://chatgpt.com/connector/oauth/…` instead,
+set that exact `auth.github.redirect_uri` in `apps/krakestra/head.yaml` and
+redeploy. Leave GitHub's callback unchanged. Review the warning, create and
+install the plugin, authenticate as `bedrin` and consent on the Head. Keep write
+confirmations enabled. Check seven tools, then call `list_arms` and
+`list_projects` for `macbook`. See [OpenAI setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+and [redirect selection](https://developers.openai.com/plugins/build/auth).
+
+### Verification and troubleshooting
+
+```bash
+base=https://krakestra.bedrin.me
+curl -fsS "$base/healthz"
+curl -fsS "$base/.well-known/oauth-authorization-server"
+curl -fsS "$base/.well-known/oauth-protected-resource/mcp"
+curl -i "$base/mcp"
+ssh bedrin@57.131.201.160 'sudo systemctl is-enabled bedrin-krakestra && sudo systemctl is-active bedrin-krakestra && sudo docker port bedrin-krakestra-head-1'
+```
+
+Expect `ok`, the HTTPS origin as issuer, `/mcp` as resource and an unauthenticated
+401 Bearer challenge with resource metadata. Expect no port bindings. Verify the
+WordPress apex and www redirect, Sniffy `/owners/1`, Warpgate `/@warpgate`,
+Connect, SSH, AWG health and Tailscale. Repeat the playbook for `changed=0`.
+In an approved window restart **only** `bedrin-krakestra` to recreate Head,
+then check Arm reconnection and use a previously issued token and saved task ID.
+A lost acknowledgement can hide a completed action. Inspect before retrying.
+
+- **502 or TLS failure** — check DNS, Caddy's complete mount set, shared
+  bridge membership and `sudo journalctl -u bedrin-krakestra -n 30` on OVH.
+  The internal endpoint is `http://172.30.254.26:8080/healthz`.
+- **OAuth rejection** — compare the two different callbacks, numeric ID,
+  clock, exact audience and the dedicated GitHub App's empty scopes.
+- **Missing Arm** — check the SSH agent, pin, owner, principal, duplicate
+  processes and GitHub API reachability. Inspect `sudo nft list table inet
+  bedrin_krakestra` and the shared guard. Never flush them for debugging.
+
+### Rotation, revocation and rollback
+
+Edit only the intended SOPS fields and redeploy. For GitHub rotation install
+the newly issued secret and test login before retiring the old one.
+For a new MCP secret use the pinned image's `-generate-secret` privately,
+update `krakestra_client_secret` and update ChatGPT. This revokes all issued
+sessions while retaining task IDs. Rotating `krakestra_signing_key` invalidates
+both tokens and saved task IDs. Keep this key stable during upgrades.
+For an intentional MCP rotation only, with `IMAGE` set as above and the
+release loaded on the Mac, pipe the new value directly to SOPS, then deploy.
+
+```bash
+set -o pipefail
+docker run --rm --platform linux/amd64 --network none "$IMAGE" -generate-secret |
+  jq -R 'select(length == 43)' | sops set --value-stdin secrets/krakestra.sops.yml '["krakestra_client_secret"]'
+```
+
+Removing a GitHub login alone cannot revoke existing JWTs. Remove access from
+the numeric allowlist and local Arm policy. If retiring the last user or Arm,
+stop and disable Head until a valid configuration is available.
+
+Add a machine under `arms` in `apps/krakestra/head.yaml` with a unique name,
+numeric owner `github_id` and SHA256 fingerprint verified against both the local
+public key and GitHub authentication keys. Deploy, then authorize users and
+projects locally. For immediate revocation stop the local Arm and remove its
+entry and redeploy. GitHub key removal alone can take 15 minutes. Accepted
+work may continue. Review SSH access separately before retiring a reused key.
+
+To undo a release, restore the previous image pin and compatible configuration
+without reverting credentials or reinstating revoked users or machines.
+Run from the controller with the same SOPS environment and the previous archive.
+
+```bash
+git restore --source="$GOOD_INFRA_COMMIT" -- apps/krakestra/compose.yml
+ansible-playbook -i inventory/hosts.yml playbooks/krakestra.yml --limit apps-ovh
+```
+
+To remove the public route, take an OVH root shell. Confirm the saved
+`production.env.*~` backup matches the current release and all earlier
+overlays except Krakestra. If the stack has moved on, move the Head overlay
+aside and rerun current WordPress preparation instead of restoring old paths.
+Keep the full Caddy data directory and all other networks.
+
+```bash
+K=/opt/bedrin-infra/krakestra
+P=/opt/bedrin-infra/wordpress-production
+mv "$K/caddy-compose.yml" "$K/caddy-compose.yml.disabled"
+install -m 600 "$REVIEWED_ENV_BACKUP" "$P/production.env"
+docker compose --project-directory "$P" --env-file "$P/production.env" config --quiet
+```
+
+Run the [Caddy validation and Caddy-only recreation](#caddy-and-the-shared-proxy-network)
+above, confirm the other sites, then `systemctl disable --now bedrin-krakestra`.
+Keep the SOPS file and old images for recovery. Never stop the shared stack.
+Before first activation there is no route to roll back. Remove only the
+unused bridge and move the staged directory aside in an OVH root shell.
+
+```bash
+K=/opt/bedrin-infra/krakestra
+test ! -e "$K/head.env" && test ! -e "$K/caddy-compose.yml" &&
+  docker network rm bedrin-krakestra_proxy && mv "$K" "$K.staged-$(date -u +%Y%m%dT%H%M%SZ)"
+```
 
 ## Status, logs and safe restarts
 

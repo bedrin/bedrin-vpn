@@ -1,0 +1,374 @@
+---
+# Only Head. Build from git archive on the controller as described in OPERATIONS.
+- name: Deploy Krakestra on the OVH application host
+  hosts: apps-ovh
+  become: true
+  gather_facts: false
+  vars:
+    krakestra_dir: /opt/bedrin-infra/krakestra
+    krakestra_src: "{{ playbook_dir }}/../apps/krakestra"
+    krakestra_image: "{{ (lookup('file', krakestra_src ~ '/compose.yml') | from_yaml).services.head.image }}"
+    krakestra_revision: "{{ krakestra_image.split(':')[1] }}"
+    krakestra_archive: >-
+      {{ lookup('env', 'HOME') }}/Library/Application Support/bedrin-infra/krakestra/{{ krakestra_revision }}.tar
+    wordpress_deploy_dir: /opt/bedrin-infra/wordpress-production
+    proxy_compose: >-
+      docker compose --project-directory {{ wordpress_deploy_dir }}
+      --env-file {{ wordpress_deploy_dir }}/production.env
+    krakestra_site: |
+      import /etc/caddy/connect.Caddyfile
+
+      krakestra.bedrin.me {
+          log {
+              output discard
+          }
+          reverse_proxy krakestra-head:8080
+      }
+    krakestra_proxy_compose: |
+      services:
+        caddy:
+          volumes:
+            - /opt/bedrin-infra/krakestra/Caddyfile:/etc/caddy/Caddyfile:ro
+            - ${PRODUCTION_CONFIG_DIR:?}/connect.Caddyfile:/etc/caddy/connect.Caddyfile:ro
+          networks:
+            krakestra_proxy:
+              ipv4_address: 172.30.254.27
+      networks:
+        krakestra_proxy:
+          external: true
+          name: bedrin-krakestra_proxy
+
+  tasks:
+    - name: Require OVH public Caddy and an immutable release
+      ansible.builtin.assert:
+        that:
+          - "'ovh' in group_names"
+          - ansible_user == 'bedrin'
+          - warpgate_public_enabled | bool and clients_site_enabled | bool
+          - krakestra_image is match('^bedrin-krakestra-head:[0-9a-f]{40}$')
+      tags: [always]
+
+    - name: Limit preparation without activation to the initial installation
+      tags: [prepare]
+      ansible.builtin.command: test ! -e {{ krakestra_dir }}/head.env
+      when: "'prepare' in ansible_run_tags"
+      changed_when: false
+      check_mode: false
+
+    - name: Load credentials on the controller
+      community.sops.load_vars:
+        file: "{{ playbook_dir }}/../secrets/krakestra.sops.yml"
+      no_log: true
+
+    - name: Reject missing OAuth registration or unsafe environment values
+      ansible.builtin.assert:
+        that:
+          - github_client_id is match('^[a-zA-Z0-9_-]{10,64}$')
+          - github_client_secret is match('^[a-zA-Z0-9_=-]{32,256}$')
+          - krakestra_signing_key is match('^[a-zA-Z0-9_-]{43}$')
+          - krakestra_client_secret is match('^[a-zA-Z0-9_-]{43}$')
+          - "[krakestra_signing_key, krakestra_client_secret, github_client_secret] | unique | length == 3"
+      no_log: true
+
+    - name: Prepare the pinned image without requiring registry access on OVH
+      tags: [prepare]
+      block:
+        - name: Create the private configuration directory
+          ansible.builtin.file:
+            path: "{{ krakestra_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+
+        - name: Look for the release locally on OVH
+          ansible.builtin.command: docker image ls --quiet {{ krakestra_image }}
+          register: krakestra_present
+          changed_when: false
+          check_mode: false
+
+        - name: Transfer the immutable image through Ansible SSH
+          ansible.builtin.copy:
+            src: "{{ krakestra_archive }}"
+            dest: "{{ krakestra_dir }}/image.tar"
+            owner: root
+            group: root
+            mode: '0600'
+          when: not krakestra_present.stdout
+
+        - name: Load the missing release
+          ansible.builtin.command: docker load -i {{ krakestra_dir }}/image.tar
+          when: not krakestra_present.stdout
+          changed_when: true
+
+        - name: Verify the image platform, user and revision
+          ansible.builtin.command: docker image inspect {{ krakestra_image }}
+          register: krakestra_loaded
+          changed_when: false
+          no_log: true
+          when: not ansible_check_mode
+
+        - name: Require the expected Head build
+          ansible.builtin.assert:
+            that:
+              - image.Os == 'linux' and image.Architecture == 'amd64'
+              - image.Config.User == '65532:65532'
+              - image.Config.Labels['org.opencontainers.image.revision'] == krakestra_revision
+          vars:
+            image: "{{ (krakestra_loaded.stdout | from_json)[0] }}"
+          when: not ansible_check_mode
+
+        - name: Remove the transfer copy
+          ansible.builtin.file:
+            path: "{{ krakestra_dir }}/image.tar"
+            state: absent
+
+    - name: Inspect Caddy's dedicated internal bridge
+      tags: [prepare]
+      ansible.builtin.command: docker network inspect bedrin-krakestra_proxy
+      register: krakestra_network
+      changed_when: false
+      failed_when: krakestra_network.rc != 0 and 'not found' not in krakestra_network.stderr
+      check_mode: false
+
+    - name: Refuse unexpected proxy networks or members
+      tags: [prepare]
+      ansible.builtin.assert:
+        that:
+          - bridge.Driver == 'bridge' and bridge.Internal and not bridge.EnableIPv6
+          - bridge.Options['com.docker.network.bridge.name'] == 'br-krak-proxy'
+          - bridge.IPAM.Config | length == 1 and bridge.IPAM.Config[0].Subnet == '172.30.254.24/29'
+          - >-
+            bridge.Containers.values() | map(attribute='Name') |
+            difference(['bedrin-krakestra-head-1', 'bedrin-wordpress-production-caddy-1']) | length == 0
+      vars:
+        bridge: "{{ (krakestra_network.stdout | from_json)[0] }}"
+      when: krakestra_network.rc == 0
+
+    - name: Create the proxy bridge independently of either Compose project
+      tags: [prepare]
+      ansible.builtin.command: >-
+        docker network create --driver=bridge --internal --ipv6=false --subnet=172.30.254.24/29
+        --opt=com.docker.network.bridge.name=br-krak-proxy bedrin-krakestra_proxy
+      when: krakestra_network.rc != 0
+      changed_when: true
+
+    - name: Install and validate the dedicated bridge policy without reloading the shared guard
+      tags: [prepare]
+      ansible.builtin.copy:
+        dest: "{{ krakestra_dir }}/filter.nft"
+        owner: root
+        group: root
+        mode: '0600'
+        validate: /usr/sbin/nft --check --file %s
+        content: |
+          add table inet bedrin_krakestra
+          flush table inet bedrin_krakestra
+          table inet bedrin_krakestra {
+              chain input {
+                  type filter hook input priority -11; policy accept;
+                  iifname { "br-krak-proxy", "br-krak-out" } ct direction reply ct state established,related return
+                  iifname { "br-krak-proxy", "br-krak-out" } drop
+              }
+              chain forward {
+                  type filter hook forward priority -11; policy accept;
+                  iifname "br-krak-proxy" oifname "br-krak-proxy" return
+                  iifname "br-krak-proxy" drop
+                  oifname "br-krak-proxy" drop
+                  iifname "ens3" oifname "br-krak-out" ct direction reply ct state established,related return
+                  oifname "br-krak-out" drop
+                  iifname "br-krak-out" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+                      172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } drop
+                  iifname "br-krak-out" oifname "ens3" meta nfproto ipv4 tcp dport 443 ct state new,established return
+                  iifname "br-krak-out" drop
+              }
+          }
+      register: krakestra_filter
+
+    - name: Install read-only Head configuration and Compose project
+      tags: [prepare]
+      ansible.builtin.copy:
+        src: "{{ krakestra_src }}/{{ item }}"
+        dest: "{{ krakestra_dir }}/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [head.yaml, compose.yml]
+      register: krakestra_config
+
+    - name: Check the staged site with all existing imports and disposable certificate storage
+      tags: [prepare]
+      block:
+        - name: Install the new outer wrapper
+          ansible.builtin.copy:
+            dest: "{{ krakestra_dir }}/Caddyfile"
+            content: "{{ krakestra_site }}"
+            owner: root
+            group: root
+            mode: '0600'
+          register: krakestra_wrapper
+
+        - name: Validate Caddy with the complete candidate mount set
+          ansible.builtin.command:
+            chdir: "{{ wordpress_deploy_dir }}"
+            cmd: >-
+              docker run --rm --pull=never --network none --read-only --tmpfs /data --tmpfs /config
+              --env-file production.env -v {{ krakestra_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro
+              -v {{ wordpress_deploy_dir }}/connect.Caddyfile:/etc/caddy/connect.Caddyfile:ro
+              -v {{ wordpress_deploy_dir }}/warpgate.Caddyfile:/etc/caddy/warpgate.Caddyfile:ro
+              -v {{ wordpress_deploy_dir }}/Caddyfile:/etc/caddy/wordpress.Caddyfile:ro
+              -v {{ wordpress_deploy_dir }}/warpgate.crt:/etc/caddy/warpgate.crt:ro
+              -v /var/lib/bedrin-infra/connect:/srv/connect:ro --entrypoint caddy
+              {{ (lookup('file', playbook_dir ~ '/../apps/wordpress/compose.yml') | from_yaml).services.caddy.image }}
+              validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          changed_when: false
+          when: not ansible_check_mode
+
+    - name: Supply only Head credentials to Compose
+      ansible.builtin.copy:
+        dest: "{{ krakestra_dir }}/head.env"
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          KRAKESTRA_SIGNING_KEY={{ krakestra_signing_key }}
+          KRAKESTRA_CLIENT_SECRET={{ krakestra_client_secret }}
+          GITHUB_CLIENT_ID={{ github_client_id }}
+          GITHUB_CLIENT_SECRET={{ github_client_secret }}
+        validate: >-
+          docker run --rm --pull=never --network none --read-only --cap-drop ALL --env-file %s
+          -v {{ krakestra_dir }}/head.yaml:/etc/krakestra/head.yaml:ro
+          {{ krakestra_image }} -config /etc/krakestra/head.yaml -check
+      diff: false
+      no_log: true
+      register: krakestra_credentials
+
+    - name: Check Compose and the effective Head configuration before restarting
+      ansible.builtin.command:
+        cmd: "{{ item }}"
+        chdir: "{{ krakestra_dir }}"
+      loop:
+        - docker compose config --quiet
+        - >-
+          docker run --rm --pull=never --network none --read-only --cap-drop ALL --env-file head.env
+          -v {{ krakestra_dir }}/head.yaml:/etc/krakestra/head.yaml:ro
+          {{ krakestra_image }} -config /etc/krakestra/head.yaml -check
+      changed_when: false
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Install the Head service with its network prerequisites
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/bedrin-krakestra.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Krakestra Head (Docker Compose)
+          Requires=docker.service bedrin-ovh-network.service
+          After=docker.service bedrin-ovh-network.service network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=exec
+          WorkingDirectory={{ krakestra_dir }}
+          ExecStartPre=/usr/sbin/nft list table inet bedrin_rescue
+          ExecStartPre=/usr/sbin/nft --file {{ krakestra_dir }}/filter.nft
+          ExecStartPre=/usr/bin/docker compose config --quiet
+          ExecStart=/usr/bin/docker compose up --force-recreate --no-color --abort-on-container-exit --exit-code-from head
+          ExecStop=/usr/bin/docker compose stop
+          Restart=always
+          RestartSec=5s
+          TimeoutStopSec=90
+
+          [Install]
+          WantedBy=multi-user.target
+      register: krakestra_unit
+
+    - name: Enable Head and recreate only for deployment changes
+      ansible.builtin.systemd_service:
+        name: bedrin-krakestra.service
+        daemon_reload: "{{ krakestra_unit.changed }}"
+        enabled: true
+        state: >-
+          {{ 'restarted' if krakestra_filter.changed or krakestra_unit.changed or
+          krakestra_config.changed or krakestra_credentials.changed else 'started' }}
+      when: not ansible_check_mode
+
+    - name: Require healthy Head before adding a public route
+      ansible.builtin.uri:
+        url: http://172.30.254.26:8080/healthz
+        use_proxy: false
+        return_content: true
+      register: krakestra_health
+      until: krakestra_health.status == 200 and krakestra_health.content | trim == 'ok'
+      retries: 15
+      delay: 2
+      when: not ansible_check_mode
+
+    - name: Compute the same overlay list as WordPress preparation
+      ansible.builtin.import_tasks: tasks/wordpress-compose.yml
+      vars:
+        krakestra_enable: true
+
+    - name: Read the current Compose file list
+      ansible.builtin.command: grep ^COMPOSE_FILE= {{ wordpress_deploy_dir }}/production.env
+      changed_when: false
+      check_mode: false
+      register: krakestra_previous
+
+    - name: Refuse to discard unknown overlays
+      ansible.builtin.assert:
+        that:
+          - >-
+            krakestra_previous.stdout in ['COMPOSE_FILE=' ~ wordpress_compose_base | join(':'),
+            'COMPOSE_FILE=' ~ wordpress_compose_files | join(':')]
+
+    - name: Install the final overlay only once Head is healthy
+      ansible.builtin.copy:
+        dest: "{{ krakestra_dir }}/caddy-compose.yml"
+        content: "{{ krakestra_proxy_compose }}"
+        owner: root
+        group: root
+        mode: '0600'
+      register: krakestra_proxy
+
+    - name: Validate the full Compose candidate before activation
+      ansible.builtin.command: "{{ proxy_compose }} config --quiet"
+      environment:
+        COMPOSE_FILE: "{{ wordpress_compose_files | join(':') }}"
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Activate the canonical Compose list while retaining the existing release and ACME contact
+      ansible.builtin.lineinfile:
+        path: "{{ wordpress_deploy_dir }}/production.env"
+        regexp: '^COMPOSE_FILE='
+        line: "COMPOSE_FILE={{ wordpress_compose_files | join(':') }}"
+        backup: true
+      register: krakestra_env
+      diff: false
+
+    - name: Recreate only Caddy for a changed wrapper, overlay or missing attachment
+      ansible.builtin.command: "{{ proxy_compose }} up -d --no-deps --force-recreate --pull never caddy"
+      changed_when: true
+      when:
+        - not ansible_check_mode
+        - >-
+          krakestra_wrapper.changed or krakestra_proxy.changed or krakestra_env.changed or
+          'bedrin-wordpress-production-caddy-1' not in krakestra_network.stdout
+
+    - name: Wait for the public certificate and healthy HTTPS response from the controller
+      ansible.builtin.uri:
+        url: https://krakestra.bedrin.me/healthz
+        follow_redirects: none
+        return_content: true
+        timeout: 8
+      delegate_to: localhost
+      become: false
+      register: krakestra_https
+      until: krakestra_https.status == 200 and krakestra_https.content | trim == 'ok'
+      retries: 24
+      delay: 5
+      when: not ansible_check_mode

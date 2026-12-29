@@ -1,0 +1,13 @@
+---
+auth:
+  audience: https://krakestra.bedrin.me/mcp
+  github:
+    client_id: ${GITHUB_CLIENT_ID}
+    client_secret: ${GITHUB_CLIENT_SECRET}
+    mcp_client_secret: ${KRAKESTRA_CLIENT_SECRET}
+    allowed_ids: [4654384]
+signing_key: ${KRAKESTRA_SIGNING_KEY}
+arms:
+  macbook:
+    github_id: 4654384
+    fingerprint: "SHA256:MocHYl8kPkllHspBn2ssjeY1A45FGO82nRVgoQKG+fE"

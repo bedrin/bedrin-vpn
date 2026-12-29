@@ -1,0 +1,26 @@
+---
+# A fresh WordPress restoration never requires Head, its image or its secrets.
+# Only the standalone Head playbook installs this final, Connect-based wrapper.
+- name: Detect the installed Krakestra overlay
+  ansible.builtin.stat:
+    path: /opt/bedrin-infra/krakestra/caddy-compose.yml
+  register: krakestra_overlay
+
+- name: Assemble the shared production Compose file list in import order
+  ansible.builtin.set_fact:
+    wordpress_compose_base: >-
+      {{ [wordpress_deploy_dir ~ '/compose.yml'] +
+      ([wordpress_deploy_dir ~ '/images-offline.yml']
+       if wordpress_offline_images | default(false) | bool else []) +
+      ([wordpress_deploy_dir ~ '/warpgate-compose.yml']
+       if warpgate_public_enabled | bool else []) +
+      ([wordpress_deploy_dir ~ '/connect-compose.yml']
+       if clients_site_enabled | default(false) | bool else []) }}
+
+- name: Retain Krakestra only with its public parent wrappers
+  ansible.builtin.set_fact:
+    wordpress_compose_files: >-
+      {{ wordpress_compose_base + (['/opt/bedrin-infra/krakestra/caddy-compose.yml']
+         if clients_site_enabled | default(false) | bool and
+         (krakestra_enable | default(false) | bool or krakestra_overlay.stat.isreg | default(false))
+         else []) }}

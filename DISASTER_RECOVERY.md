@@ -60,6 +60,33 @@ OWNER last confirmed point: **16 October2026 23:14** (timezone unspecified).
 Not independently panel-verified in this audit; confirm latest success/retention.
 Provider retention/access/live-VM SQL consistency are not guarantees; keep the independent checkpoint.
 
+## Krakestra Head recovery
+
+Keep the accepted Git revision of both repositories, the Mac's saved amd64
+archive, the latest encrypted `secrets/krakestra.sops.yml` and an independent
+age backup. Preserve the GitHub OAuth App, MFA recovery and the Mac's local
+identity and Codex history separately. Never transfer an Arm or age private key.
+
+1. Follow section D below through WordPress, the active shared guard, public
+   Warpgate and Connect. Leave Krakestra out of the private phase. On a clean
+   host the missing Krakestra overlay lets Caddy start without Head. If restoring
+   a VM snapshot check for a stale overlay or an already enabled service before
+   reconnecting it. Only one Head should serve the public name.
+2. Verify ens3, the free `172.30.254.24/29` and `172.30.254.32/29` ranges, public
+   DNS, Caddy storage, all existing sites and independent SSH access. A changed
+   interface requires updating the Head filter. A changed public IP needs
+   separately approved DNS work before the public health check.
+3. Use [the Head runbook](OPERATIONS.md#krakestra-head) with the recovery-only
+   inventory and `-e @inventory/group_vars/ovh.yml`. Rebuild the pinned release
+   if the archive is unavailable. Reuse the same secrets, issuer, Arm pins and
+   identities. There is no application data restore. The playbook creates the
+   internal bridge before either project attaches to it and enables Head.
+4. Verify the public certificate, metadata, challenge, login, reconnected Arm
+   and access to a saved task ID. A lost signing key invalidates the signed IDs
+   and all sessions. Lost client credentials require rotation as appropriate.
+   Recheck work locally before retrying an interrupted request. If the machine
+   key was lost, revoke it and explicitly authorize a new public fingerprint.
+
 ## Personal invitations and lost journals
 
 Recover the current Git checkpoint (including `devices.yml` and

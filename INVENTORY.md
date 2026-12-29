@@ -35,6 +35,7 @@ disaster recovery remains unrehearsed.
 | Netcup | Xray26.10.10 host TCP443; SSH22; TS UDP41641 | `playbooks/netcup.yml`, vars/templates → `/opt/bedrin-vpn`; `bedrin-vpn.service` |
 | Cherry | Xray26.10.10 **127.0.0.1:10000**; host Caddy2.11.7 TCP80/443, admin127.0.0.1:2019; SSH22; TS UDP41641 | `playbooks/cherry.yml`, vars/templates → `/opt/bedrin-vpn-cherry`; `bedrin-vpn-cherry.service`; certificate volume `bedrin-vpn-cherry_caddy_data` |
 | OVH | WordPress7.1.3/PHP8.3.35, MySQL8.4.11; Sniffy3.1.14 (loopback18085); shared Caddy2.11.7 TCP80/443; Warpgate0.29.2 private8888; AWG3.1 publicUDP585; SSH22; TS UDP41641 | Separate app playbooks + `apps/` → `/opt/bedrin-infra/{wordpress-production,sniffy,warpgate,amneziawg,network}`; corresponding `bedrin-*` units; data `/var/lib/bedrin-infra`. Commands in OPERATIONS |
+| OVH Krakestra · 29 Dec 2026 | STAGED `497e9e0` pending GitHub OAuth credentials. No live route or running Head. Intended shared HTTPS → private TCP8080 | [Playbook](playbooks/krakestra.yml) and [Head files](apps/krakestra/) → `/opt/bedrin-infra/krakestra`, `bedrin-krakestra.service`. No database or data volume. [Runbook](OPERATIONS.md#krakestra-head) |
 | ASUS | Plex1.43.1 TCP32400; socat **TS:32000 →127.0.0.1:32400**; gluetun3.41.1/qBittorrent4.6.7, Radarr6.1.1, Sonarr4.0.17, Bazarr1.5.6, Prowlarr2.3.5, Jackett0.24.2327, FlareSolverr3.5.0, Netdata2.10.3 | Separate `../bedrin-asus/ansible` → `/opt/mediastack/docker-compose.yml`, protected `.env`, `/data`; enabled `mediastack.service` requires `/data`, disk guard and Plex proxy units/timers |
 
 ASUS publishes TCP6767/7878/8080/8989/9117/9696/19999 on all IPv4 interfaces.
@@ -53,6 +54,9 @@ Manual persistent inputs outside declarative VPS desired state:
 - OVH: initialized WordPress data, Warpgate users/MFA/target credentials/state,
   Caddy certificates, service enablement and protected release vars/artifacts.
   Git alone does not reconstruct these.
+- Krakestra requires the GitHub OAuth App under `bedrin` (ID 4654384),
+  `secrets/krakestra.sops.yml`, the separate age identity, pinned application
+  source or saved amd64 image and a locally unlocked SSH agent on the Mac.
 
 AWG's formerly manual public overlay is now tracked as
 `apps/amneziawg/public-compose.yml` and copied by Ansible with the explicit
@@ -73,7 +77,7 @@ Registrar, DNS host, CDN and VPS provider are separate roles.
 | `kudyablik.eu` | VERIFIED EURid WHOIS Spaceship, Inc.; OWNER purchase13 Oct2026 €5.08 | Cloudflare: `naomi.ns.cloudflare.com`, `wesley.ns.cloudflare.com` | `connect`, `console` →OVH; `direct` **and `edge`** →Cherry. Apex A/AAAA/MX absent in queried answers. `edge` has a record but no configured Caddy route | OWNER auto-renew enabled. TO VERIFY exact expiry, renewal price/card and recovery email in Spaceship; purchase price is not renewal price |
 | `zmirnofa.me` | VERIFIED Tucows; Hover retail account suggested by DNS/mail, **account TO VERIFY** | Hover: `ns1.hover.com`, `ns2.hover.com` | Apex/www →OVH. MX `mx.hover.com.cust.hostedemail.com`; DMARC `p=none`. Resend sender `wordpress@zmirnofa.me`; preserve DKIM/verification | VERIFIED expiry **13 Sep2027 09:53:04Z**; OWNER auto-renew enabled. Confirm Hover/Tucows reseller account, renewal price/card |
 | `sniffy.io` | VERIFIED Tucows; reseller/account TO VERIFY via invoice | Cloudflare: same two NS | Apex/www Cloudflare IPv4/IPv6; OWNER static site moved from DO to Cloudflare, exact project TO VERIFY. `demo` →OVH directly. No A/CNAME found for `static.sniffy.io` | VERIFIED expiry **8 Nov2027 09:05:24Z**; OWNER auto-renew enabled. Identify reseller, renewal price/card and Cloudflare project |
-| `bedrin.me` | VERIFIED Tucows; reseller/account TO VERIFY via invoice | Cloudflare: same two NS | Apex and `mail` still →legacy DO IP. MX →iCloud `mx01/02.mail.icloud.com`, SPF includes iCloud, DMARC reject. OWNER/DOCUMENTED `admin@bedrin.me` moved to iCloud+; preserve Apple verification/DKIM | VERIFIED expiry **11 Aug2027 07:24:51Z**; OWNER auto-renew enabled. Identify reseller, renewal price/card; review legacy A records separately |
+| `bedrin.me` | VERIFIED Tucows; reseller/account TO VERIFY via invoice | Cloudflare: same two NS | `krakestra` → OVH 57.131.201.160 (29 Dec 2026). Apex and `mail` still →legacy DO IP. MX →iCloud `mx01/02.mail.icloud.com`, SPF includes iCloud, DMARC reject. OWNER/DOCUMENTED `admin@bedrin.me` moved to iCloud+; preserve Apple verification/DKIM | VERIFIED expiry **11 Aug2027 07:24:51Z**; OWNER auto-renew enabled. Identify reseller, renewal price/card; review legacy A records separately |
 
 Reproduce public evidence with `dig NS/A/AAAA/MX`, selected SPF/DMARC TXT, and
 `whois DOMAIN` (`whois -h whois.eu kudyablik.eu` for EURid). No need to copy public

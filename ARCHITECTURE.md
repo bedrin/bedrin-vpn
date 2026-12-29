@@ -1,6 +1,8 @@
 # Architecture and Tailscale
 
 Observed 18 October 2026; host evidence and limits are in [INVENTORY](INVENTORY.md).
+The Krakestra paths below show the deployment design added 29 December 2026.
+See [inventory](INVENTORY.md#services-persistence-and-configuration-ownership) for activation status.
 The console policy was supplied in full by the owner during this audit; it was
 not fetched through an API. No console policy, route, tag or production setting changed.
 
@@ -14,6 +16,9 @@ The grants box is an access boundary, not another server.
 flowchart TB
     FAMILY["Family devices · Europe / Russia"]
     OWNER["Owner · browser / personal Tailscale"]
+    GPT["ChatGPT · OAuth · MCP"]
+    ARM["macbook · SSH agent · local Codex"]
+    GH["GitHub · identity and public keys"]
     INTERNET["Internet · independent VPS egress"]
 
     subgraph NC["Netcup · 159.195.124.38"]
@@ -29,11 +34,14 @@ flowchart TB
     subgraph OVH["OVH · 57.131.201.160"]
         AWG["AWG userspace3.1 · UDP585<br/>10.203.60.0/24 → br-awg-out .18"]
         WEB["Shared Caddy · Docker bridge · HTTPS<br/>connect / console / blog / demo"]
+        HEAD["Krakestra Head · private TCP8080<br/>no application storage"]
         APPS["WordPress / MySQL / Sniffy<br/>separate application bridges"]
         WG["Warpgate · password + TOTP<br/>internal proxy .2 / egress .10"]
         GUARD["Host nftables guard · priority -10<br/>AWG: scoped home + public IPv4<br/>Warpgate: tower RDP only via Tailscale"]
         OT["Host tailscaled · 100.89.227.22<br/>rescue-console + exact-IP grants"]
         WEB --> APPS
+        WEB -->|"br-krak-proxy · .27 to .26"| HEAD
+        HEAD -->|"br-krak-out · HTTPS"| GH
         WEB -->|"verified upstream TLS · internal bridge"| WG
         WG --> GUARD
         AWG --> GUARD
@@ -54,6 +62,8 @@ flowchart TB
     FAMILY --> AWG
     FAMILY -->|"encrypted invitation · HTTPS"| WEB
     OWNER -->|"browser rescue"| WEB
+    GPT -->|"krakestra.bedrin.me/mcp"| WEB
+    ARM -->|"outbound WSS /arms"| WEB
     NX --> INTERNET
     CX --> INTERNET
     NT --> GRANTS
@@ -91,6 +101,25 @@ unapproved forwarding into `tailscale0`, restricts backend HTTPS access to Caddy
 and trusted host admins, allows the private rescue SSH hop `.2 →.1:22`, and
 retains required replies. AWG IPv6 is disabled/dropped; client leak prevention
 still requires separate real-device acceptance. Root/Docker admins are trusted.
+
+### Krakestra
+
+The existing Caddy terminates HTTPS for `krakestra.bedrin.me`. It shares the
+internal `bedrin-krakestra_proxy` bridge (172.30.254.24/29) only with Head.
+Head has no published port. Its separate `br-krak-out` bridge (172.30.254.32/29)
+uses Docker DNS and IPv4 NAT. Before starting Head, systemd loads the dedicated
+`inet bedrin_krakestra` rules at priority -11. They deny new connections to
+the host, block forwarding between these bridges and other private networks
+and allow outbound TCP443 through ens3 with replies. This permits public HTTPS,
+without filtering by destination hostname. The shared rescue guard still applies.
+
+Head authorizes the numeric GitHub ID and signs JWTs and task references.
+The Arm proves possession of a pinned SSH key that GitHub lists for its owner.
+Only the Arm selects project paths and local Codex permissions. No incoming
+Mac listener, repository token, tailnet route or private SSH key is needed on OVH.
+The Head holds sockets and OAuth transactions in memory. The client keeps
+signed task IDs and Codex owns history. A restart interrupts pending logins
+and sockets. Stable credentials preserve existing tokens and references.
 
 ASUS terminates the tailnet path for Plex; `socat` forwards TS:32000 to local
 Plex32400. For JetKVM it forwards onto `enp2s0` with Tailscale subnet SNAT: JetKVM
@@ -182,7 +211,8 @@ and [policy syntax](https://tailscale.com/docs/reference/syntax/policy-file).
 | Failure | Consequence / surviving path |
 | --- | --- |
 | ASUS, LAN or home power/ISP | Plex/JetKVM/home exit fail. Native tower RDP may survive if tower/power/ISP remain; independent VPS internet egress remains |
-| OVH or its Caddy | Portal/blog/demo/browser rescue fail; AWG fails if host down. Netcup/Cherry remain independent. Imported VPN profiles do not need portal availability |
+| OVH or its Caddy | Portal/blog/demo/browser rescue and deployed Head fail. AWG fails if host down. Netcup/Cherry remain independent. Imported VPN profiles do not need portal availability |
+| Head or GitHub | Head downtime breaks MCP and Arm routing. Accepted turns may continue locally. GitHub failure blocks new login and key revalidation. Other sites and VPNs remain independent |
 | Tailscale coordination | Cached paths/policies may continue, not guaranteed through expiry/restarts/NAT changes; enrollment/policy updates/recovery coordination unavailable. Public VPS VPN egress and ordinary public SSH do not require tailnet |
 | Google authentication | Existing authenticated nodes need not immediately stop, but admin login/new enrollment/reauthentication can be blocked; independent passkey admin helps administration, not every existing Google-owned device login |
 | Mac/age identity lost | SOPS cannot be recovered from ciphertext alone; preserve independent encrypted artifacts and separately recoverable age/SSH/provider credentials |

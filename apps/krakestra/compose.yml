@@ -1,0 +1,38 @@
+---
+name: bedrin-krakestra
+services:
+  head:
+    image: bedrin-krakestra-head:497e9e0516b51713c6ab9b6904e7f3fc061fdb4f
+    pull_policy: never
+    user: '65532:65532'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    pids_limit: 128
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 160MiB
+    env_file: [./head.env]
+    volumes:
+      - ./head.yaml:/etc/krakestra/head.yaml:ro
+    networks:
+      proxy:
+        aliases: [krakestra-head]
+        ipv4_address: 172.30.254.26
+      egress: {}
+    # systemd loads the bridge rules before starting Compose.
+    restart: 'no'
+    logging:
+      driver: json-file
+      options: {max-size: '10m', max-file: '3'}
+networks:
+  proxy:
+    external: true
+    name: bedrin-krakestra_proxy
+  egress:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: br-krak-out
+    ipam:
+      config:
+        - subnet: 172.30.254.32/29
