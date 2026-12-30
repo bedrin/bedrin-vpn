@@ -11,3 +11,6 @@ arms:
   macbook:
     github_id: 4654384
     fingerprint: "SHA256:MocHYl8kPkllHspBn2ssjeY1A45FGO82nRVgoQKG+fE"
+  ubuntu:
+    github_id: 4654384
+    fingerprint: "SHA256:pbpGr84G2UCswkcGN6bJk5fnsCfT1dxUgKFLn+Ofvuc"

@@ -17,7 +17,7 @@ flowchart TB
     FAMILY["Family devices · Europe / Russia"]
     OWNER["Owner · browser / personal Tailscale"]
     GPT["ChatGPT · OAuth · MCP"]
-    ARM["macbook · SSH agent · local Codex"]
+    ARM["macbook and ubuntu Arms<br/>distinct SSH keys · local Codex"]
     GH["GitHub · identity and public keys"]
     INTERNET["Internet · independent VPS egress"]
 
@@ -114,9 +114,10 @@ and allow outbound TCP443 through ens3 with replies. This permits public HTTPS,
 without filtering by destination hostname. The shared rescue guard still applies.
 
 Head authorizes the numeric GitHub ID and signs JWTs and task references.
-The Arm proves possession of a pinned SSH key that GitHub lists for its owner.
-Only the Arm selects project paths and local Codex permissions. No incoming
-Mac listener, repository token, tailnet route or private SSH key is needed on OVH.
+Each Arm proves possession of its own pinned SSH key listed by GitHub for its
+owner. Both `macbook` and `ubuntu` initiate outbound WSS connections. Project
+paths and Codex permissions stay on each worker. No inbound worker port is
+required. Head needs no repository token, tailnet route or private SSH key.
 The Head holds sockets and OAuth transactions in memory. The client keeps
 signed task IDs and Codex owns history. A restart interrupts pending logins
 and sockets. Stable credentials preserve existing tokens and references.

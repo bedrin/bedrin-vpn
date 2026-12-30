@@ -334,19 +334,19 @@ OVH `apps-ovh` / `57.131.201.160`, Ubuntu 26.04 amd64:
 | Warpgate | `/opt/bedrin-infra/warpgate` | `/var/lib/bedrin-infra/warpgate`; `bedrin-warpgate` |
 | AmneziaWG | `/opt/bedrin-infra/amneziawg` (base + public override) | `bedrin-amneziawg`; MTU 1280 |
 | Connect | `/opt/bedrin-infra/wordpress-production/connect-*` | `/var/lib/bedrin-infra/connect`; existing Caddy |
-| [Krakestra Head](#krakestra-head) | `/opt/bedrin-infra/krakestra` | `bedrin-krakestra` after activation, no data volume |
+| [Krakestra Head](#krakestra-head) | `/opt/bedrin-infra/krakestra` | `bedrin-krakestra`, no data volume |
 | Shared guard | `/opt/bedrin-infra/network/filter.nft` | `bedrin-ovh-network` |
 
 WordPress 7.1.3 / PHP 8.3.35 / MySQL 8.4.11, release `20261015-media02`;
 Sniffy 3.1.14; Caddy 2.11.7; Warpgate 0.29.2. Digests are pinned in Compose.
-One public Caddy serves blog apex/www, `demo.sniffy.io`, `console.kudyablik.eu`
-and `connect.kudyablik.eu`.
+One public Caddy serves blog apex/www, `demo.sniffy.io`, `console.kudyablik.eu`,
+`connect.kudyablik.eu` and `krakestra.bedrin.me`.
 Warpgate has no published/native protocol ports; use **https://console.kudyablik.eu/@warpgate**.
 WordPress/MySQL/Sniffy cannot join its proxy bridge or read its data/secrets.
 Application logs use `json-file`, 10m × three files. No extra backup service.
-All four application units and the shared guard are **boot-enabled**, verified
-18 October2026. Controlled OVH reboot tests **previously passed**; the audit did
-not repeat them. Full disaster recovery remains a separate, unrehearsed operation.
+The original four application units and the shared guard were boot-enabled on
+18 October 2026. Head was verified boot-enabled on 30 December 2026. Previous
+controlled OVH reboot tests predate Head. Full disaster recovery remains untested.
 
 ## Prepare and deploy
 
@@ -589,6 +589,18 @@ install the plugin, authenticate as `bedrin` and consent on the Head. Keep write
 confirmations enabled. Check seven tools, then call `list_arms` and
 `list_projects` for `macbook`. See [OpenAI setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 and [redirect selection](https://developers.openai.com/plugins/build/auth).
+
+### Ubuntu worker
+
+The Hyper-V worker registers as `ubuntu` for `github:4654384`. Its local
+`krakestra-arm.service` controls the `krakestra` and `faina` projects, both
+configured for `workspace-write` with command networking disabled. Confirm
+that policy with `list_projects` after connecting. On the worker use
+`systemctl --user status krakestra-arm` and
+`journalctl --user -u krakestra-arm -n 30` to diagnose reconnects.
+An HTTP 401 before upgrade can mean the Arm name is missing on Head.
+After upgrade, check the per-machine fingerprint and GitHub key membership.
+On OVH an `arm online` event confirms the signed handshake completed.
 
 ### Verification and troubleshooting
 
