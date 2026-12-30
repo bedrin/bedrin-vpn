@@ -669,7 +669,11 @@ A lost acknowledgement can hide a completed action. Inspect before retrying.
 - **OAuth rejection** — compare the two different callbacks, numeric ID,
   clock, exact audience and the dedicated GitHub App's empty scopes.
 - **Missing Arm** — check the SSH agent, pin, owner, principal, duplicate
-  processes and GitHub API reachability. Inspect `sudo nft list table inet
+  processes and GitHub API reachability. Compare the fingerprint from
+  `krakestra-launch -check` with the Head pin and GitHub authentication keys
+  using `gh api users/bedrin/keys --paginate --jq '.[].key' | ssh-keygen -lf - -E sha256`.
+  Head caches the user's public keys for up to 15 minutes. Let the existing
+  Arm retry after a new key appears on GitHub. Inspect `sudo nft list table inet
   bedrin_krakestra` and the shared guard. Never flush them for debugging.
 
 ### Rotation, revocation and rollback
