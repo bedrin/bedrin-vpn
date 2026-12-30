@@ -474,9 +474,16 @@ The image tag in `apps/krakestra/compose.yml` is the full Git commit.
 For an upgrade use `git -C ../krakestra fetch origin`, review the new release,
 and set the tag to the output of `git -C ../krakestra rev-parse 'RELEASE^{commit}'`
 with the reviewed revision in place of `RELEASE`. Repeat the build and deploy.
-Keep the previous image
-and archive. The Dockerfile uses a moving Go base tag, so preserve the archive
-for an exact image restore. Check wire compatibility with every Arm.
+Keep the previous image and archive. The Dockerfile uses a moving Go base tag,
+so preserve the archive for an exact image restore. Check wire compatibility
+with every Arm before switching releases.
+
+Release `c7ac9a4` uses wire version 4. Coordinate both Arm upgrades with Head.
+Finish active turns, retain task IDs and keep the previous binaries for rollback.
+Restart each Arm after replacing its binary, including foreground processes.
+Version 3 Arms cannot register with this Head. Keep the existing identity,
+permissions, OAuth credentials and signing key to retain v3 tokens and task IDs.
+Refresh ChatGPT's tool list after upgrading.
 
 ```bash
 set -eo pipefail
@@ -586,8 +593,9 @@ If ChatGPT displays a specific `https://chatgpt.com/connector/oauth/…` instead
 set that exact `auth.github.redirect_uri` in `apps/krakestra/head.yaml` and
 redeploy. Leave GitHub's callback unchanged. Review the warning, create and
 install the plugin, authenticate as `bedrin` and consent on the Head. Keep write
-confirmations enabled. Check seven tools, then call `list_arms` and
-`list_projects` for `macbook`. See [OpenAI setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+confirmations enabled. Check eight tools, then call `list_arms` and
+`list_projects` for each Arm. Use `list_models` with an Arm and project to see
+available models and reasoning levels without starting a turn. See [OpenAI setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 and [redirect selection](https://developers.openai.com/plugins/build/auth).
 
 ### Ubuntu worker
@@ -661,6 +669,8 @@ work may continue. Review SSH access separately before retiring a reused key.
 To undo a release, restore the previous image pin and compatible configuration
 without reverting credentials or reinstating revoked users or machines.
 Run from the controller with the same SOPS environment and the previous archive.
+For a rollback from wire v4 to v3, use `d866a37` as `GOOD_INFRA_COMMIT` and
+restore the matching v3 Arm binaries. Keep each worker's local configuration.
 
 ```bash
 git restore --source="$GOOD_INFRA_COMMIT" -- apps/krakestra/compose.yml
