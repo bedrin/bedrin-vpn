@@ -609,6 +609,29 @@ confirmations enabled. Check eight tools, then call `list_arms` and
 available models and reasoning levels without starting a turn. See [OpenAI setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 and [redirect selection](https://developers.openai.com/plugins/build/auth).
 
+### M1 MacBook worker
+
+Build the Arm at the Head revision and install the binary and launcher as
+above. Skip the first Mac's `arm.yaml` example. On the M1, adjust the public
+key and absolute checkout paths in the [macbook-m1 profile](apps/krakestra/arm-macbook-m1.yaml)
+and install it as `~/.config/krakestra/arm.yaml` with mode 0600. It grants
+`github:4654384` read-only access to `krakestra` with one active turn.
+The OVH playbook does not install this profile.
+
+Use a key unique to the M1 and available to the login user's SSH agent.
+If needed, [register the public key with GitHub](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account)
+as an authentication key. This also grants SSH access to the GitHub account.
+Run `~/.local/bin/krakestra-launch -check` and repeat with `-check-codex`. Match the
+reported fingerprint to the GitHub key before pinning it under
+`arms.macbook-m1` with `github_id: 4654384` in [Head policy](apps/krakestra/head.yaml).
+Deploy with the Krakestra playbook.
+
+Use one [macOS LaunchAgent](https://github.com/bedrin/krakestra#macos).
+An extra foreground launcher will retry because Head reserves each name
+for one connection. Verify `macbook-m1` in `list_arms` and confirm the project
+and permission with `list_projects`. After a login, check the signing key
+is unlocked in the same agent used by launchd.
+
 ### Ubuntu worker
 
 The Hyper-V worker registers as `ubuntu` for `github:4654384`. Its local

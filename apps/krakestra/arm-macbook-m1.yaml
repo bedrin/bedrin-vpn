@@ -1,0 +1,13 @@
+---
+# For the M1 only. Adjust both local paths before installing as arm.yaml.
+name: macbook-m1
+head: wss://krakestra.bedrin.me/arms
+identity: ~/.ssh/krakestra-macbook-m1.pub
+allowed_users:
+  - issuer: https://krakestra.bedrin.me
+    subject: "github:4654384"
+max_parallel_turns: 1
+projects:
+  krakestra: /Users/bedrin/work/krakestra
+permissions:
+  krakestra: read-only
