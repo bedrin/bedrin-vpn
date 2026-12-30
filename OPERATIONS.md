@@ -478,12 +478,15 @@ Keep the previous image and archive. The Dockerfile uses a moving Go base tag,
 so preserve the archive for an exact image restore. Check wire compatibility
 with every Arm before switching releases.
 
-Release `c7ac9a4` uses wire version 4. Coordinate both Arm upgrades with Head.
-Finish active turns, retain task IDs and keep the previous binaries for rollback.
-Restart each Arm after replacing its binary, including foreground processes.
-Version 3 Arms cannot register with this Head. Keep the existing identity,
-permissions, OAuth credentials and signing key to retain v3 tokens and task IDs.
-Refresh ChatGPT's tool list after upgrading.
+Release `ddd4916` accepts wire v4 for shared checkouts and v5 for Arms with
+any `git-worktree` project. Deploy Head first. Existing v4 Arms can reconnect.
+Use `list_arms` to check that `active` is zero before restarting an Arm.
+Save task IDs and keep the previous binaries for rollback. Preserve identities,
+permissions, OAuth credentials and the signing key. Keep the workspace mode
+of existing tasks unchanged so their signed IDs remain usable.
+Restart each upgraded Arm and verify its projects with `list_projects`.
+Refresh ChatGPT's tool list to see the new capacity fields. The default
+remains one active turn per Arm.
 
 ```bash
 set -eo pipefail
@@ -537,8 +540,16 @@ environment or the resolved Compose model. Docker administrators can read both.
 
 ### Mac Arm and ChatGPT
 
-Use a matching verified Arm binary. On this Mac the release checkout contains
-`bin/krakestra-arm`. Use `make build` with Go installed if rebuilding it.
+Build from the clean Krakestra checkout at the Head revision with `make build`.
+Check `go version -m bin/krakestra-arm` for the expected `vcs.revision` and
+`vcs.modified=false`. Updating the checkout alone leaves old binaries in `bin/`.
+For an upgrade, save the installed Arm under
+`$KDIR/krakestra-arm-darwin-arm64-<old full commit>`, stop the idle Arm,
+replace its binary and launcher, then repeat both checks and start it once.
+Keep the existing `arm.yaml`. To roll back, follow the same steps with the
+saved binary and matching launcher.
+
+For initial setup, use the example below with the verified binary.
 Sign in to Codex locally. Start with one read-only project. Review any existing
 Arm configuration before replacing it. The Arm account can read personal
 files accessible to that user, so keep its project list and permissions small.
@@ -669,8 +680,10 @@ work may continue. Review SSH access separately before retiring a reused key.
 To undo a release, restore the previous image pin and compatible configuration
 without reverting credentials or reinstating revoked users or machines.
 Run from the controller with the same SOPS environment and the previous archive.
-For a rollback from wire v4 to v3, use `d866a37` as `GOOD_INFRA_COMMIT` and
-restore the matching v3 Arm binaries. Keep each worker's local configuration.
+For the previous v4 release (`c7ac9a4`), use `307420d` as `GOOD_INFRA_COMMIT`.
+Finish any worktree tasks first. The previous Head cannot route v5 tasks.
+Restore matching Arm binaries and their compatible local settings. For an
+older rollback from v4 to v3, use `d866a37` and matching v3 Arm binaries.
 
 ```bash
 git restore --source="$GOOD_INFRA_COMMIT" -- apps/krakestra/compose.yml

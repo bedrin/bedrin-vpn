@@ -2,7 +2,7 @@
 name: bedrin-krakestra
 services:
   head:
-    image: bedrin-krakestra-head:c7ac9a474cb18ba3e0649adb6d2da1ed420c2834
+    image: bedrin-krakestra-head:ddd4916f28bc0f93f95fdccdfe2ece93aaa666ef
     pull_policy: never
     user: '65532:65532'
     read_only: true
