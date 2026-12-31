@@ -34,7 +34,7 @@ flowchart TB
     subgraph OVH["OVH · 57.131.201.160"]
         AWG["AWG userspace3.1 · UDP585<br/>10.203.60.0/24 → br-awg-out .18"]
         WEB["Shared Caddy · Docker bridge · HTTPS<br/>connect / console / blog / demo"]
-        HEAD["Krakestra Head · private TCP8080<br/>no application storage"]
+        HEAD["Krakestra Head · private TCP8080<br/>in-memory job queue"]
         APPS["WordPress / MySQL / Sniffy<br/>separate application bridges"]
         WG["Warpgate · password + TOTP<br/>internal proxy .2 / egress .10"]
         GUARD["Host nftables guard · priority -10<br/>AWG: scoped home + public IPv4<br/>Warpgate: tower RDP only via Tailscale"]
@@ -119,9 +119,10 @@ owner. The `macbook`, `macbook-m1` and `ubuntu` Arms initiate outbound WSS
 connections. Project paths and Codex permissions stay on each worker.
 No inbound worker port is required. Head needs no repository token, tailnet
 route or private SSH key.
-The Head holds sockets and OAuth transactions in memory. The client keeps
-signed task IDs and Codex owns history. A restart interrupts pending logins
-and sockets. Stable credentials preserve existing tokens and references.
+Head holds sockets, OAuth transactions and the optional job queue in memory.
+A restart interrupts pending logins and sockets and discards queued prompts
+and job IDs. Already accepted turns can continue on the Arms. Codex owns
+history. Stable credentials preserve existing tokens and signed task IDs.
 
 ASUS terminates the tailnet path for Plex; `socat` forwards TS:32000 to local
 Plex32400. For JetKVM it forwards onto `enp2s0` with Tailscale subnet SNAT: JetKVM

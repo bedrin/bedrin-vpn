@@ -478,15 +478,22 @@ Keep the previous image and archive. The Dockerfile uses a moving Go base tag,
 so preserve the archive for an exact image restore. Check wire compatibility
 with every Arm before switching releases.
 
-Release `ddd4916` accepts wire v4 for shared checkouts and v5 for Arms with
-any `git-worktree` project. Deploy Head first. Existing v4 Arms can reconnect.
+Release `b3a46fa` accepts wire v4 for shared checkouts and v5 for Arms with
+any `git-worktree` project. Before restarting Head, pause new submissions,
+check `list_jobs` for pending work and let the queue drain. Save signed task
+IDs and turn IDs. Head loses all job IDs and waiting prompts on restart.
 Use `list_arms` to check that `active` is zero before restarting an Arm.
-Save task IDs and keep the previous binaries for rollback. Preserve identities,
+The Arm defaults to 48 hours per turn. Set `turn_timeout` in the local Arm
+YAML to override it. Keep the previous binaries for rollback. Preserve identities,
 permissions, OAuth credentials and the signing key. Keep the workspace mode
 of existing tasks unchanged so their signed IDs remain usable.
 Restart each upgraded Arm and verify its projects with `list_projects`.
-Refresh ChatGPT's tool list to see the new capacity fields. The default
-remains one active turn per Arm.
+Refresh ChatGPT's tool list for the optional `start_thread` title and job
+tools. Preserve the WebSocket response headers `X-Krakestra-Thread-Titles: 1`
+and `X-Krakestra-Job-Reads: 1` through Caddy. Queues require job support
+on both ends. Use direct calls without `title` on older Arms.
+Automatic job monitoring stops after two hours. An `unknown` job can
+still be running. Use `get_thread` before retrying.
 
 ```bash
 set -eo pipefail
@@ -604,7 +611,8 @@ If ChatGPT displays a specific `https://chatgpt.com/connector/oauth/…` instead
 set that exact `auth.github.redirect_uri` in `apps/krakestra/head.yaml` and
 redeploy. Leave GitHub's callback unchanged. Review the warning, create and
 install the plugin, authenticate as `bedrin` and consent on the Head. Keep write
-confirmations enabled. Check eight tools, then call `list_arms` and
+confirmations enabled. Check for twelve tools including `submit_jobs`,
+`list_jobs`, `get_job` and `cancel_job`. Call `list_arms` and
 `list_projects` for each Arm. Use `list_models` with an Arm and project to see
 available models and reasoning levels without starting a turn. See [OpenAI setup](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 and [redirect selection](https://developers.openai.com/plugins/build/auth).
@@ -668,6 +676,11 @@ A lost acknowledgement can hide a completed action. Inspect before retrying.
   The internal endpoint is `http://172.30.254.26:8080/healthz`.
 - **OAuth rejection** — compare the two different callbacks, numeric ID,
   clock, exact audience and the dedicated GitHub App's empty scopes.
+- **Missing thread after an Arm restart** — call `get_thread` with the
+  original signed task ID before sending a follow-up. For a `git-worktree`
+  project, check `git worktree list`. Each task must keep its registered
+  directory and matching `krakestra/<id>` branch. Inspect local changes
+  before switching branches or retrying any work.
 - **Missing Arm** — check the SSH agent, pin, owner, principal, duplicate
   processes and GitHub API reachability. Compare the fingerprint from
   `krakestra-launch -check` with the Head pin and GitHub authentication keys
@@ -707,10 +720,13 @@ work may continue. Review SSH access separately before retiring a reused key.
 To undo a release, restore the previous image pin and compatible configuration
 without reverting credentials or reinstating revoked users or machines.
 Run from the controller with the same SOPS environment and the previous archive.
-For the previous v4 release (`c7ac9a4`), use `307420d` as `GOOD_INFRA_COMMIT`.
-Finish any worktree tasks first. The previous Head cannot route v5 tasks.
-Restore matching Arm binaries and their compatible local settings. For an
-older rollback from v4 to v3, use `d866a37` and matching v3 Arm binaries.
+Drain the queue and save task IDs first. For the pre-upgrade Head (`ddd4916`),
+use `c568e3a` as `GOOD_INFRA_COMMIT`. The updated Arm can reconnect
+to that Head without queue or title support. To roll
+back the M4 too, wait for its turns to finish and restore `32be98e`. Keep
+the same workspace settings and remove any explicit `turn_timeout` first.
+For older v4-only and v3 releases use `307420d` and `d866a37` respectively.
+Finish any worktree tasks before reverting to a release without v5 support.
 
 ```bash
 git restore --source="$GOOD_INFRA_COMMIT" -- apps/krakestra/compose.yml

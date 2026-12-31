@@ -86,6 +86,9 @@ identity and Codex history separately. Never transfer an Arm or age private key.
    and all sessions. Lost client credentials require rotation as appropriate.
    Recheck work locally before retrying an interrupted request. If the machine
    key was lost, revoke it and explicitly authorize a new public fingerprint.
+5. Head cannot restore waiting prompts or job IDs. Check `list_threads` on
+   the original Arms and use `get_thread` with saved signed task IDs. Verify
+   local history and effects before resubmitting any missing job.
 
 ## Personal invitations and lost journals
 
